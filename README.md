@@ -1,21 +1,112 @@
-# Permission System
+# Permission System (Data Platform PDP)
 
-A permission system project:
-- **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS (`pnpm`)
-- **Backend**: Python + FastAPI + SQLAlchemy (async) + Alembic + `authzed` (`uv`)
-- **Database**: PostgreSQL 16 + SpiceDB (PostgreSQL datastore)
+A centralized **Policy Decision Point (PDP)** for a data platform. Administrators and resource
+owners manage who may use which application features and which data, in one console; integrated
+applications ask the PDP for decisions over a simple REST API.
+
+- **Integration guide** (console usage and API for application developers):
+  [docs/integration-guide.md](docs/integration-guide.md)
+- **Kubernetes deployment** (Helm chart, Vault secrets):
+  [deploy/helm/pdp/README.md](deploy/helm/pdp/README.md)
+
+## System Overview
+
+The PDP answers two kinds of questions:
+
+1. **APP feature permissions**: "Can user *alice* use the `submit` feature of APP *analytics-bi*?"
+   Each APP defines its own feature Actions and binds them to Groups (or to everyone).
+2. **Data permissions**: "Can *alice*, through APP *analytics-bi*, `export` the table
+   `warehouse / orders`?" Data is modelled as `Source > Resource > Document`. Grants on a node are
+   inherited by everything below it. When an APP acts for a user, access requires **both** the user
+   and the APP to be allowed (User ∩ APP).
+
+Main capabilities:
+
+- Users (local accounts or SSO), Admin role, and resource Owners who manage only what they own
+- Groups with platform users and external (unregistered) users
+- APPs with feature Actions, Group bindings, public (`user:*`) Actions, data grants and API Keys
+- System-wide data Actions shared by every Source, plus per-Source custom Actions
+- Permission testing tools in the console (single checks, accessible-asset inventories)
+- Sign-in with username/password and/or OpenID Connect SSO (accounts created on first SSO sign-in)
+
+All authorization decisions are evaluated by **SpiceDB** (relationship-based access control). The
+application database stores the catalog (users, groups, APPs, data hierarchy, grants) and mirrors
+every grant into SpiceDB relationships.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph clients["Clients"]
+        browser["Admin / Owner<br/>browser"]
+        app["Integrated APP<br/>backend"]
+    end
+
+    idp["OIDC identity provider<br/>(Keycloak, Entra ID, Okta, ...)"]
+
+    subgraph pdp["PDP"]
+        fe["Frontend<br/>React SPA on nginx"]
+        be["Backend API<br/>FastAPI"]
+        spicedb["SpiceDB<br/>ReBAC engine"]
+    end
+
+    subgraph pg["PostgreSQL"]
+        appdb[("permission_app<br/>catalog: users, groups,<br/>APPs, data, grants")]
+        sdb[("spicedb<br/>relationships")]
+    end
+
+    vault["Vault<br/>secrets"]
+
+    browser -- "HTTPS" --> fe
+    fe -- "/api proxy" --> be
+    browser -. "SSO redirect" .-> idp
+    be -- "code exchange, JWKS" --> idp
+    app -- "X-API-Key<br/>/api/v1/pdp, /api/v1/data" --> be
+    be -- "SQLAlchemy" --> appdb
+    be -- "gRPC + preshared key<br/>checks, lookups, writes" --> spicedb
+    spicedb --> sdb
+    vault -. "DB URLs, keys,<br/>client secret" .-> be
+    vault -. "datastore URI,<br/>preshared key" .-> spicedb
+```
+
+| Component | Responsibility |
+| --- | --- |
+| **Frontend** | Admin console. In production, nginx serves the SPA and proxies `/api` to the backend, so the console, the API and the SSO callback share one origin. |
+| **Backend** | Console APIs (session JWT), integration APIs (APP API Keys), SSO, catalog persistence, and translation of grants into SpiceDB relationships. |
+| **SpiceDB** | Evaluates every permission decision from the schema in `spicedb/schema.zed`, including Group membership, `user:*`, and Source > Resource > Document inheritance. |
+| **PostgreSQL** | Two databases: `permission_app` (application catalog, Alembic migrations) and `spicedb` (SpiceDB datastore). |
+| **Identity provider** | Optional OIDC SSO (Authorization Code + PKCE). |
+| **Vault** | Holds all secrets in production; synced into a Kubernetes Secret (see the Helm chart README). |
+
+### Authorization model (SpiceDB)
+
+| Definition | Relations | Meaning |
+| --- | --- | --- |
+| `group` | `member: user` | Group membership |
+| `app` | `owner: user` | APP ownership |
+| `app_action` | `app`, `grantee: user \| user:* \| group#member` | A feature Action of an APP |
+| `data_permission` | `parent`, `grantee: user \| user:* \| group#member \| app` | One Action on one data node; `allowed = grantee + parent->allowed` gives top-down inheritance |
 
 ## Project Structure
 
 ```text
 .
-├── docker-compose.yml       # PostgreSQL + SpiceDB + SpiceDB migration
-├── infra/postgres/          # PostgreSQL init scripts that create the databases (permission_app & spicedb)
-├── spicedb/schema.zed       # SpiceDB ReBAC schema definition
 ├── backend/                 # FastAPI backend (uv)
-├── frontend/                # React + TypeScript frontend (pnpm)
+├── frontend/                # React + TypeScript frontend (pnpm), nginx image for production
+├── spicedb/schema.zed       # SpiceDB ReBAC schema definition
+├── deploy/helm/pdp/         # Helm chart for Kubernetes
+├── docs/                    # Integration guide
+├── infra/postgres/          # PostgreSQL init scripts that create the databases (permission_app & spicedb)
+├── infra/keycloak/          # Local Keycloak realm for testing SSO
+├── docker-compose.yml       # Local PostgreSQL + SpiceDB (+ optional Keycloak)
 └── Makefile                 # Common development commands
 ```
+
+Tech stack:
+
+- **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS (`pnpm`)
+- **Backend**: Python + FastAPI + SQLAlchemy (async) + Alembic + `authzed` (`uv`)
+- **Database**: PostgreSQL 16 + SpiceDB (PostgreSQL datastore)
 
 ## Quick Start
 
