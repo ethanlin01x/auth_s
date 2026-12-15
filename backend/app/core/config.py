@@ -20,8 +20,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 480
 
-    default_admin_username: str = "admin"
-    default_admin_password: str = "admin1234"
+    # Bootstrap admin created on first startup; set both in .env (no built-in default)
+    default_admin_username: str = ""
+    default_admin_password: str = ""
 
     # SSO (OpenID Connect, Authorization Code + PKCE)
     sso_enabled: bool = False

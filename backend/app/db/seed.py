@@ -34,6 +34,11 @@ async def seed_default_global_data_actions(session: AsyncSession) -> list[Global
 async def seed_default_user(session: AsyncSession, settings: Settings | None = None) -> User | None:
     """Create the initial bootstrap account if no users exist yet."""
     cfg = settings or get_settings()
+    if not cfg.default_admin_username or not cfg.default_admin_password:
+        logger.warning(
+            "DEFAULT_ADMIN_USERNAME / DEFAULT_ADMIN_PASSWORD not set; skipping bootstrap admin"
+        )
+        return None
     try:
         count = await session.scalar(select(func.count()).select_from(User))
         if count and count > 0:

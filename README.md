@@ -45,7 +45,7 @@ make dev-backend
 
 - API docs (Swagger): `http://localhost:8000/docs`
 - Health check: `http://localhost:8000/api/v1/health`
-- On first startup, if the `users` table is empty, a default account is created automatically (configurable via `DEFAULT_ADMIN_USERNAME` / `DEFAULT_ADMIN_PASSWORD` in `backend/.env`): `admin` / `admin1234`
+- On first startup, if the `users` table is empty, a bootstrap admin account is created from `DEFAULT_ADMIN_USERNAME` / `DEFAULT_ADMIN_PASSWORD`. Set both in `backend/.env` (copy `backend/.env.example`); if either is empty, no account is created.
 
 ### 4. Start the frontend (hot reload)
 
@@ -77,7 +77,7 @@ SSO_ENABLED=true
 SSO_PROVIDER_NAME=Keycloak
 OIDC_ISSUER=http://localhost:8080/realms/pdp
 OIDC_CLIENT_ID=pdp-console
-OIDC_CLIENT_SECRET=pdp-console-dev-secret
+OIDC_CLIENT_SECRET=<client secret>
 OIDC_REDIRECT_URI=http://localhost:5173/api/v1/auth/sso/callback
 FRONTEND_URL=http://localhost:5173
 ```
@@ -91,8 +91,8 @@ make sso-up
 ```
 
 This starts Keycloak on `http://localhost:8080` with a `pdp` realm, a `pdp-console` client, and a
-test user `sso_alice` / `sso_alice`. The values above match it. Keycloak admin console:
-`admin` / `admin`.
+test user, all defined in `infra/keycloak/pdp-realm.json` (see that file for the client secret and
+test user credentials).
 
 ## Common Commands
 
