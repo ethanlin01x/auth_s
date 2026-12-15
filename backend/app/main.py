@@ -12,6 +12,7 @@ from app.api.health import router as health_router
 from app.api.pdp import router as pdp_router
 from app.api.users import router as users_router
 from app.core.config import get_settings
+from app.db.global_actions import sync_global_data_actions
 from app.db.seed import seed_default_user
 from app.db.session import async_session_factory, engine
 from app.spicedb.client import create_spicedb_client
@@ -24,6 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.spicedb = create_spicedb_client(settings)
     async with async_session_factory() as session:
         await seed_default_user(session, settings)
+        await sync_global_data_actions(session, app.state.spicedb)
     yield
     await engine.dispose()
 

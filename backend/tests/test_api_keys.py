@@ -126,22 +126,14 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
 
     app_a_h = {"X-API-Key": raw_key}
 
-    # Create two Data Sources (src1, src2) with custom 'write' action on src1
+    # Create two Data Sources (src1, src2) with the default system-wide actions
     src1 = (
         await client.post("/api/v1/data/sources", json={"name": "warehouse_1"}, headers=admin_h)
     ).json()
     src2 = (
         await client.post("/api/v1/data/sources", json={"name": "warehouse_2"}, headers=admin_h)
     ).json()
-    write_act = (
-        await client.post(
-            f"/api/v1/data/sources/{src1['id']}/actions",
-            json={"name": "write"},
-            headers=admin_h,
-        )
-    ).json()
     src1_actions = {a["name"]: a["id"] for a in src1["actions"]}
-    src1_actions["write"] = write_act["id"]
 
     res1 = (
         await client.post(
@@ -172,7 +164,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
         await client.post("/api/v1/data/sources", json={"name": "nope"}, headers=app_a_h)
     ).status_code == 401
 
-    # Grant app_a ONLY 'select' on res1 -> can read src1/res1 & grants, CANNOT write or delete
+    # Grant app_a ONLY 'select' on res1 -> can read src1/res1 & grants, CANNOT insert or delete
     assert (
         await client.post(
             "/api/v1/data/grants",
@@ -201,7 +193,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
     assert (
         await client.post(
             f"/api/v1/data/resources/{res1['id']}/documents",
-            json={"name": "doc_no_write"},
+            json={"name": "doc_no_insert"},
             headers=app_a_h,
         )
     ).status_code == 403
@@ -209,14 +201,14 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
         await client.delete(f"/api/v1/data/resources/{res1['id']}", headers=app_a_h)
     ).status_code == 403
 
-    # Grant app_a 'write' on src1 -> can create resources & documents (inherited), still NOT delete
+    # Grant app_a 'insert' on src1 -> can create resources & documents (inherited), still NOT delete
     assert (
         await client.post(
             "/api/v1/data/grants",
             json={
                 "target_type": "source",
                 "target_id": src1["id"],
-                "action_id": src1_actions["write"],
+                "action_id": src1_actions["insert"],
                 "subject_type": "app",
                 "subject_id": app_a["id"],
             },
@@ -293,7 +285,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
     # APP-only PDP check without repeating app_id in body
     pdp_check = await client.post(
         "/api/v1/pdp/data/check",
-        json={"target_type": "resource", "target_id": res1["id"], "action": "write"},
+        json={"target_type": "resource", "target_id": res1["id"], "action": "insert"},
         headers=app_a_h,
     )
     assert pdp_check.status_code == 200
@@ -313,7 +305,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
         )
     ).status_code == 403
 
-    # Cannot query src2 with write via app_a
+    # Cannot insert into src2 via app_a
     assert (
         await client.post(
             f"/api/v1/data/sources/{src2['id']}/resources",

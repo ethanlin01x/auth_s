@@ -13,6 +13,7 @@ from app.api.deps import (
     get_auth_principal,
     require_admin,
 )
+from app.db.global_actions import add_missing_global_actions, wire_source_action_inheritance
 from app.db.session import get_db
 from app.models.app import App
 from app.models.data import (
@@ -56,9 +57,9 @@ from app.spicedb.client import (
 
 router = APIRouter(prefix="/data", tags=["data"])
 
-WRITE_DATA_ACTIONS: tuple[str, ...] = ("write", "insert", "manage")
+INSERT_DATA_ACTIONS: tuple[str, ...] = ("insert", "manage")
 DELETE_DATA_ACTIONS: tuple[str, ...] = ("delete", "manage")
-MANAGE_WRITE_DATA_ACTIONS: tuple[str, ...] = ("manage", "write")
+MANAGE_DATA_ACTIONS: tuple[str, ...] = ("manage",)
 MANAGE_DELETE_DATA_ACTIONS: tuple[str, ...] = ("manage", "delete")
 
 
@@ -433,24 +434,7 @@ async def create_global_data_action(
     db.add(global_action)
 
     # Propagate to all existing Sources that don't yet have this action
-    sources = list(
-        (
-            await db.scalars(
-                select(DataSource).options(
-                    selectinload(DataSource.actions),
-                    selectinload(DataSource.resources).selectinload(DataResource.documents),
-                )
-            )
-        ).all()
-    )
-
-    added_source_actions: list[tuple[DataSource, DataSourceAction]] = []
-    for src in sources:
-        if any(a.name == payload.name for a in src.actions):
-            continue
-        src_action = DataSourceAction(source_id=src.id, name=payload.name)
-        db.add(src_action)
-        added_source_actions.append((src, src_action))
+    added_source_actions = await add_missing_global_actions(db, [payload.name])
 
     try:
         await db.commit()
@@ -464,23 +448,8 @@ async def create_global_data_action(
     await db.refresh(global_action)
 
     # Wire SpiceDB inheritance edges for all newly added Source actions
-    parent_tuples: list[tuple[str, str, str, str, str, str]] = []
-    for src, src_action in added_source_actions:
-        aid = str(src_action.id)
-        source_slot = data_permission_slot_id("source", str(src.id), aid)
-        for res in src.resources:
-            res_slot = data_permission_slot_id("resource", str(res.id), aid)
-            parent_tuples.append(
-                ("data_permission", res_slot, "parent", "data_permission", source_slot, "")
-            )
-            for doc in res.documents:
-                doc_slot = data_permission_slot_id("document", str(doc.id), aid)
-                parent_tuples.append(
-                    ("data_permission", doc_slot, "parent", "data_permission", res_slot, "")
-                )
-
     spicedb = getattr(request.app.state, "spicedb", None)
-    await touch_relationships_batch(spicedb, parent_tuples)
+    await wire_source_action_inheritance(spicedb, added_source_actions)
 
     return GlobalDataActionResponse(
         id=global_action.id,
@@ -747,7 +716,7 @@ async def create_data_source_action(
         target_id=source.id,
         request=request,
         db=db,
-        required_actions=MANAGE_WRITE_DATA_ACTIONS,
+        required_actions=MANAGE_DATA_ACTIONS,
     )
 
     existing = await db.scalar(
@@ -833,6 +802,17 @@ async def delete_data_source_action(
     )
     if action is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
+    is_global = await db.scalar(
+        select(GlobalDataAction.id).where(GlobalDataAction.name == action.name)
+    )
+    if is_global is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Action '{action.name}' is a system-wide Action and cannot be removed from a "
+                "single Source; remove it from System-wide Actions instead"
+            ),
+        )
 
     aid = str(action_id)
     slot_ids = [data_permission_slot_id("source", str(source.id), aid)]
@@ -875,7 +855,7 @@ async def create_data_resource(
         target_id=source.id,
         request=request,
         db=db,
-        required_actions=WRITE_DATA_ACTIONS,
+        required_actions=INSERT_DATA_ACTIONS,
     )
 
     existing = await db.scalar(
@@ -999,7 +979,7 @@ async def create_data_document(
         target_id=resource.id,
         request=request,
         db=db,
-        required_actions=WRITE_DATA_ACTIONS,
+        required_actions=INSERT_DATA_ACTIONS,
         resource=resource,
     )
 
@@ -1222,7 +1202,7 @@ async def create_data_grant(
         target_id=payload.target_id,
         request=request,
         db=db,
-        required_actions=MANAGE_WRITE_DATA_ACTIONS,
+        required_actions=MANAGE_DATA_ACTIONS,
         resource=resource,
         doc=doc,
     )

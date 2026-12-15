@@ -1,14 +1,18 @@
 from collections.abc import AsyncGenerator
+from uuid import UUID
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
 from app.db.base import Base
+from app.db.global_actions import sync_global_data_actions
 from app.db.seed import seed_default_global_data_actions, seed_default_user
 from app.db.session import get_db
 from app.main import app
+from app.models.data import DataSourceAction
 
 
 @pytest.fixture
@@ -826,3 +830,78 @@ async def test_global_data_actions_propagation_and_removal(client: AsyncClient) 
     sources_after = (await client.get("/api/v1/data/sources", headers=headers)).json()
     for src in sources_after:
         assert all(a["name"] != "download" for a in src["actions"])
+
+
+async def test_global_actions_cannot_be_removed_from_single_source(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    src = (
+        await client.post("/api/v1/data/sources", json={"name": "locked_src"}, headers=headers)
+    ).json()
+    select_action = next(a for a in src["actions"] if a["name"] == "select")
+    custom = (
+        await client.post(
+            f"/api/v1/data/sources/{src['id']}/actions",
+            json={"name": "mask_pii"},
+            headers=headers,
+        )
+    ).json()
+
+    blocked = await client.delete(
+        f"/api/v1/data/sources/{src['id']}/actions/{select_action['id']}",
+        headers=headers,
+    )
+    assert blocked.status_code == 409
+
+    removed = await client.delete(
+        f"/api/v1/data/sources/{src['id']}/actions/{custom['id']}",
+        headers=headers,
+    )
+    assert removed.status_code == 204
+
+    sources = (await client.get("/api/v1/data/sources", headers=headers)).json()
+    names = {a["name"] for a in next(s for s in sources if s["id"] == src["id"])["actions"]}
+    assert names == {"select", "insert", "update", "delete", "manage"}
+
+
+async def test_sync_backfills_missing_global_actions(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    src = (
+        await client.post("/api/v1/data/sources", json={"name": "legacy_src"}, headers=headers)
+    ).json()
+
+    session_gen = app.dependency_overrides[get_db]()
+    session = await anext(session_gen)
+    try:
+        # Simulate a legacy Source created before global actions existed
+        await session.execute(
+            delete(DataSourceAction).where(DataSourceAction.source_id == UUID(src["id"]))
+        )
+        await session.commit()
+
+        assert await sync_global_data_actions(session, None) == 5
+        assert await sync_global_data_actions(session, None) == 0
+    finally:
+        await session_gen.aclose()
+
+    sources = (await client.get("/api/v1/data/sources", headers=headers)).json()
+    actions = next(s for s in sources if s["id"] == src["id"])["actions"]
+    assert {a["name"] for a in actions} == {"select", "insert", "update", "delete", "manage"}
+    assert all(a["is_global"] for a in actions)

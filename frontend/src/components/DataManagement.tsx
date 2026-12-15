@@ -1105,15 +1105,17 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                           <span className="rounded bg-slate-950/60 px-1 py-0.5 font-sans text-[10px] font-normal text-slate-300">
                             {action.is_global ? "System" : "Custom"}
                           </span>
-                          <button
-                            type="button"
-                            disabled={busyKey === `delete-action:${action.id}`}
-                            onClick={() => void handleDeleteSourceAction(action.id, action.name)}
-                            title={`Remove Action ${action.name} from this Source only`}
-                            className="rounded px-1 opacity-80 hover:bg-slate-900 hover:text-white"
-                          >
-                            ×
-                          </button>
+                          {!action.is_global && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `delete-action:${action.id}`}
+                              onClick={() => void handleDeleteSourceAction(action.id, action.name)}
+                              title={`Remove Action ${action.name} from this Source only`}
+                              className="rounded px-1 opacity-80 hover:bg-slate-900 hover:text-white"
+                            >
+                              ×
+                            </button>
+                          )}
                         </span>
                       ))}
                     </div>

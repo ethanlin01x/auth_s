@@ -52,10 +52,10 @@ export function AppDataGrantsPanel({
 
   const ownedSourceIds = useMemo(() => new Set(dataSources.map((s) => s.id)), [dataSources]);
 
-  const [sourceId, setSourceId] = useState(() => dataSources[0]?.id ?? "");
+  const [sourceId, setSourceId] = useState("");
   const [resourceId, setResourceId] = useState("");
   const [documentId, setDocumentId] = useState("");
-  const [actionId, setActionId] = useState(() => dataSources[0]?.actions[0]?.id ?? "");
+  const [actionId, setActionId] = useState("");
 
   const loadGrants = useCallback(async () => {
     setLoading(true);
@@ -78,9 +78,7 @@ export function AppDataGrantsPanel({
   }, [loadGrants]);
 
   useEffect(() => {
-    setSourceId((prev) =>
-      dataSources.some((s) => s.id === prev) ? prev : (dataSources[0]?.id ?? ""),
-    );
+    setSourceId((prev) => (dataSources.some((s) => s.id === prev) ? prev : ""));
   }, [dataSources]);
 
   const currentSource = useMemo(
@@ -94,7 +92,7 @@ export function AppDataGrantsPanel({
 
   useEffect(() => {
     const actions = currentSource?.actions ?? [];
-    setActionId((prev) => (actions.some((a) => a.id === prev) ? prev : (actions[0]?.id ?? "")));
+    setActionId((prev) => (actions.some((a) => a.id === prev) ? prev : ""));
   }, [currentSource]);
 
   const activeTarget = useMemo<{ type: DataTargetType; id: string } | null>(() => {
@@ -192,6 +190,7 @@ export function AppDataGrantsPanel({
             }}
             className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-fuchsia-500"
           >
+            <option value="">Select Source</option>
             {dataSources.map((src) => (
               <option key={src.id} value={src.id}>
                 SRC: {src.name}
@@ -239,6 +238,9 @@ export function AppDataGrantsPanel({
             disabled={!currentSource || currentSource.actions.length === 0}
             className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-fuchsia-500 disabled:opacity-50"
           >
+            <option value="">
+              {currentSource && currentSource.actions.length === 0 ? "No Actions" : "Select Action"}
+            </option>
             {(currentSource?.actions ?? []).map((act) => (
               <option key={act.id} value={act.id}>
                 {act.name}
@@ -254,6 +256,13 @@ export function AppDataGrantsPanel({
             {busyKey === "bind" ? "Binding..." : "+ Bind data"}
           </button>
         </form>
+      )}
+
+      {currentSource && currentSource.actions.length === 0 && (
+        <p className="mt-2 text-xs text-amber-300">
+          Source "{currentSource.name}" has no Actions, so it cannot be bound. Add Actions to it
+          under "Data Permissions" first.
+        </p>
       )}
 
       {loading ? (
