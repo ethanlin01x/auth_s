@@ -16,7 +16,7 @@ definition app {
 
 definition app_action {
     relation app: app
-    relation grantee: user | group#member
+    relation grantee: user | user:* | group#member
 
     permission allowed = grantee
 }

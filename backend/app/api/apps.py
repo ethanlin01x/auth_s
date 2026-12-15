@@ -16,6 +16,7 @@ from app.schemas.app import (
     AppActionCreateRequest,
     AppActionGroupBindRequest,
     AppActionResponse,
+    AppActionUpdateRequest,
     AppCreateRequest,
     AppResponse,
 )
@@ -39,6 +40,7 @@ def _to_action_response(action: AppAction, include_groups: bool = True) -> AppAc
         id=action.id,
         app_id=action.app_id,
         name=action.name,
+        is_public=action.is_public,
         created_at=action.created_at,
         groups=groups,
     )
@@ -196,7 +198,7 @@ async def create_app_action(
             detail=f"APP「{app_obj.name}」已有 Action「{payload.name}」",
         )
 
-    action = AppAction(app_id=app_id, name=payload.name)
+    action = AppAction(app_id=app_id, name=payload.name, is_public=payload.is_public)
     db.add(action)
     try:
         await db.commit()
@@ -218,8 +220,66 @@ async def create_app_action(
         subject_type="app",
         subject_id=str(app_id),
     )
+    if action.is_public:
+        await touch_relationship(
+            spicedb,
+            resource_type="app_action",
+            resource_id=str(action.id),
+            relation="grantee",
+            subject_type="user",
+            subject_id="*",
+        )
 
     return _to_action_response(action, include_groups=False)
+
+
+@router.patch("/{app_id}/actions/{action_id}", response_model=AppActionResponse)
+async def update_app_action(
+    app_id: UUID,
+    action_id: UUID,
+    payload: AppActionUpdateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppActionResponse:
+    action = await db.scalar(
+        select(AppAction)
+        .options(selectinload(AppAction.groups))
+        .where(AppAction.id == action_id, AppAction.app_id == app_id)
+    )
+    if action is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+
+    action.is_public = payload.is_public
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    if payload.is_public:
+        await touch_relationship(
+            spicedb,
+            resource_type="app_action",
+            resource_id=str(action_id),
+            relation="grantee",
+            subject_type="user",
+            subject_id="*",
+        )
+    else:
+        await delete_relationship(
+            spicedb,
+            resource_type="app_action",
+            resource_id=str(action_id),
+            relation="grantee",
+            subject_type="user",
+            subject_id="*",
+        )
+
+    refreshed = await db.scalar(
+        select(AppAction)
+        .options(selectinload(AppAction.groups))
+        .where(AppAction.id == action_id)
+    )
+    assert refreshed is not None
+    return _to_action_response(refreshed)
 
 
 @router.delete("/{app_id}/actions/{action_id}", status_code=status.HTTP_204_NO_CONTENT)

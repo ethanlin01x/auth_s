@@ -39,6 +39,7 @@ export interface AppActionItem {
   id: string;
   app_id: string;
   name: string;
+  is_public: boolean;
   created_at: string;
   groups: GroupSummary[];
 }
@@ -56,6 +57,7 @@ export interface ActionDecision {
   id: string;
   name: string;
   allowed: boolean;
+  via_public: boolean;
   granted_by_groups: GroupSummary[];
 }
 
@@ -199,12 +201,29 @@ export function createAppAction(
   token: string,
   appId: string,
   name: string,
+  isPublic = false,
 ): Promise<AppActionItem> {
   return requestJson<AppActionItem>(
     `/api/v1/apps/${appId}/actions`,
     {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, is_public: isPublic }),
+    },
+    token,
+  );
+}
+
+export function updateAppAction(
+  token: string,
+  appId: string,
+  actionId: string,
+  isPublic: boolean,
+): Promise<AppActionItem> {
+  return requestJson<AppActionItem>(
+    `/api/v1/apps/${appId}/actions/${actionId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ is_public: isPublic }),
     },
     token,
   );

@@ -70,7 +70,7 @@ async def _evaluate_user_app_permissions(
         if spicedb_decisions is not None:
             allowed = spicedb_decisions.get(str(action.id), False)
         else:
-            allowed = len(matching_groups) > 0
+            allowed = action.is_public or len(matching_groups) > 0
 
         if allowed:
             allowed_actions.append(action.name)
@@ -80,6 +80,7 @@ async def _evaluate_user_app_permissions(
                 id=action.id,
                 name=action.name,
                 allowed=allowed,
+                via_public=action.is_public and allowed,
                 granted_by_groups=matching_groups,
             )
         )
@@ -150,6 +151,7 @@ async def check_permission(
         action=matched.name,
         action_exists=True,
         allowed=matched.allowed,
+        via_public=matched.via_public,
         engine=evaluation.engine,
         granted_by_groups=matched.granted_by_groups,
     )

@@ -237,3 +237,95 @@ async def test_app_actions_group_bindings_and_pdp_queries(client: AsyncClient) -
         await client.get(f"/api/v1/apps/{app_obj['id']}/actions", headers=headers)
     ).json()
     assert [a["name"] for a in actions_after] == ["read", "write"]
+
+
+async def test_public_action_allows_any_user_without_groups(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # Create a user with zero group memberships
+    guest = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "guest", "password": "secret123"},
+            headers=headers,
+        )
+    ).json()
+
+    app_obj = (
+        await client.post("/api/v1/apps", json={"name": "public-catalog"}, headers=headers)
+    ).json()
+    read_action = (
+        await client.post(
+            f"/api/v1/apps/{app_obj['id']}/actions",
+            json={"name": "read"},
+            headers=headers,
+        )
+    ).json()
+    assert read_action["is_public"] is False
+
+    # Initially denied for guest
+    before = (
+        await client.get(
+            "/api/v1/pdp/permissions",
+            params={"user_id": guest["id"], "app_id": app_obj["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert before["allowed_actions"] == []
+
+    # Toggle public ON
+    patched_on = (
+        await client.patch(
+            f"/api/v1/apps/{app_obj['id']}/actions/{read_action['id']}",
+            json={"is_public": True},
+            headers=headers,
+        )
+    ).json()
+    assert patched_on["is_public"] is True
+
+    after_on = (
+        await client.get(
+            "/api/v1/pdp/permissions",
+            params={"user_id": guest["id"], "app_id": app_obj["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert after_on["allowed_actions"] == ["read"]
+    assert after_on["actions"][0]["via_public"] is True
+
+    chk = (
+        await client.post(
+            "/api/v1/pdp/check",
+            json={"user_id": guest["id"], "app_id": app_obj["id"], "action": "read"},
+            headers=headers,
+        )
+    ).json()
+    assert chk["allowed"] is True
+    assert chk["via_public"] is True
+
+    # Toggle public OFF
+    patched_off = (
+        await client.patch(
+            f"/api/v1/apps/{app_obj['id']}/actions/{read_action['id']}",
+            json={"is_public": False},
+            headers=headers,
+        )
+    ).json()
+    assert patched_off["is_public"] is False
+
+    after_off = (
+        await client.get(
+            "/api/v1/pdp/permissions",
+            params={"user_id": guest["id"], "app_id": app_obj["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert after_off["allowed_actions"] == []

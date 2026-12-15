@@ -22,6 +22,7 @@ class ActionDecision(BaseModel):
     id: UUID
     name: str
     allowed: bool
+    via_public: bool = False
     granted_by_groups: list[GroupSummary] = Field(default_factory=list)
 
 
@@ -54,5 +55,6 @@ class PermissionCheckResponse(BaseModel):
     action: str
     action_exists: bool
     allowed: bool
+    via_public: bool = False
     engine: str
     granted_by_groups: list[GroupSummary] = Field(default_factory=list)

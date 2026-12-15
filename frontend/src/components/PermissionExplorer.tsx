@@ -216,7 +216,7 @@ export function PermissionExplorer({
                 <tr className="border-b border-slate-800 bg-slate-950/70 text-xs uppercase tracking-wider text-slate-400">
                   <th className="px-4 py-3 font-medium">Action</th>
                   <th className="px-4 py-3 font-medium">PDP 判定</th>
-                  <th className="px-4 py-3 font-medium">授權來源 Group</th>
+                  <th className="px-4 py-3 font-medium">授權來源</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
@@ -249,8 +249,13 @@ export function PermissionExplorer({
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        {item.granted_by_groups.length > 0 ? (
+                        {item.via_public || item.granted_by_groups.length > 0 ? (
                           <div className="flex flex-wrap gap-1.5">
+                            {item.via_public && (
+                              <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-200">
+                                所有人可用 (user:*)
+                              </span>
+                            )}
                             {item.granted_by_groups.map((group) => (
                               <span
                                 key={group.id}

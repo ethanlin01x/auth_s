@@ -10,6 +10,7 @@ import {
   listGroups,
   listUsers,
   unbindGroupFromAction,
+  updateAppAction,
   type AppActionItem,
   type AppItem,
   type GroupItem,
@@ -259,6 +260,40 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
     }
   };
 
+  const handleTogglePublic = async (appItem: AppItem, action: AppActionItem) => {
+    setNotice(null);
+    setListError(null);
+    setBusyKey(`public:${action.id}`);
+
+    const nextValue = !action.is_public;
+    try {
+      const updated = await updateAppAction(token, appItem.id, action.id, nextValue);
+      setApps((prev) =>
+        prev.map((item) =>
+          item.id === appItem.id
+            ? {
+                ...item,
+                actions: item.actions.map((a) => (a.id === updated.id ? updated : a)),
+              }
+            : item,
+        ),
+      );
+      setNotice(
+        nextValue
+          ? `已將 ${appItem.name} / ${action.name} 設為「所有人可用 (user:*)」`
+          : `已取消 ${appItem.name} / ${action.name} 的「所有人可用」設定`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setListError(err instanceof Error ? err.message : "更新公開設定失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
@@ -487,6 +522,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                           const boundGroupIds = new Set(action.groups.map((g) => g.id));
                           const availableGroups = groups.filter((g) => !boundGroupIds.has(g.id));
                           const isDeletingAction = busyKey === `delete-action:${action.id}`;
+                          const isTogglingPublic = busyKey === `public:${action.id}`;
 
                           return (
                             <div
@@ -497,6 +533,24 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                 <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-200">
                                   {action.name}
                                 </span>
+
+                                <button
+                                  type="button"
+                                  disabled={isTogglingPublic}
+                                  onClick={() => void handleTogglePublic(appItem, action)}
+                                  title="切換是否透過 SpiceDB user:* 讓所有使用者預設皆可使用此 Action"
+                                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition disabled:opacity-50 ${
+                                    action.is_public
+                                      ? "border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                                      : "border border-slate-700 bg-slate-900 text-slate-400 hover:border-sky-500/40 hover:text-sky-200"
+                                  }`}
+                                >
+                                  {isTogglingPublic
+                                    ? "更新中..."
+                                    : action.is_public
+                                      ? "所有人可用 (user:*)"
+                                      : "設為所有人可用"}
+                                </button>
 
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {action.groups.map((group) => {

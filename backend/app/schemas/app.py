@@ -24,6 +24,7 @@ class AppCreateRequest(BaseModel):
 
 class AppActionCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
+    is_public: bool = False
 
     @field_validator("name")
     @classmethod
@@ -36,6 +37,10 @@ class AppActionCreateRequest(BaseModel):
         return cleaned
 
 
+class AppActionUpdateRequest(BaseModel):
+    is_public: bool
+
+
 class AppActionGroupBindRequest(BaseModel):
     group_id: UUID
 
@@ -44,6 +49,7 @@ class AppActionResponse(BaseModel):
     id: UUID
     app_id: UUID
     name: str
+    is_public: bool
     created_at: datetime
     groups: list[GroupSummary] = Field(default_factory=list)
 
