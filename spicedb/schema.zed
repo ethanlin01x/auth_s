@@ -25,7 +25,7 @@ definition app_action {
 // Supports dynamic per-Source actions with positive top-down inheritance via `parent`.
 definition data_permission {
     relation parent: data_permission
-    relation grantee: user | user:* | group#member
+    relation grantee: user | user:* | group#member | app
 
     permission allowed = grantee + parent->allowed
 }

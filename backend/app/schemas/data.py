@@ -10,7 +10,7 @@ ACTION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
 DEFAULT_SOURCE_ACTIONS: tuple[str, ...] = ("select", "insert", "update", "delete", "manage")
 
 DataTargetType = Literal["source", "resource", "document"]
-DataSubjectType = Literal["user", "group", "public"]
+DataSubjectType = Literal["user", "group", "app", "public"]
 
 
 def _normalize_action_name(value: str) -> str:
@@ -95,7 +95,7 @@ class DataGrantCreateRequest(BaseModel):
             self.subject_id = "*"
             return self
         if not self.subject_id or not self.subject_id.strip():
-            raise ValueError("必須指定 User ID 或 Group ID")
+            raise ValueError("必須指定 User ID、Group ID 或 APP ID")
         self.subject_id = self.subject_id.strip()
         return self
 

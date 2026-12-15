@@ -18,6 +18,9 @@ from app.schemas.auth import GroupSummary
 from app.schemas.data import DataTargetType
 from app.schemas.pdp import (
     ActionDecision,
+    AppDataInventoryResponse,
+    AppDataPermissionCheckRequest,
+    AppDataPermissionCheckResponse,
     DataActionDecision,
     DataGrantSource,
     DataPermissionCheckRequest,
@@ -536,7 +539,7 @@ async def get_user_data_inventory(
         grants_by_node_action.setdefault(key, []).append(grant)
 
     spicedb = getattr(request.app.state, "spicedb", None)
-    allowed_slots = await lookup_allowed_data_permissions(spicedb, user_id=spicedb_subject_id)
+    allowed_slots = await lookup_allowed_data_permissions(spicedb, subject_id=spicedb_subject_id)
     engine = "spicedb" if allowed_slots is not None else "db_fallback"
 
     action_filter = action.strip().lower() if action and action.strip() else None
@@ -705,4 +708,375 @@ async def get_user_data_inventory(
             accessible_documents=accessible_documents,
         ),
         sources=source_results,
+    )
+
+
+async def _resolve_app(
+    app_id: UUID | None,
+    app_identifier: str | None,
+    db: AsyncSession,
+) -> App:
+    if app_id is not None:
+        app_obj = await db.scalar(
+            select(App).options(selectinload(App.owner)).where(App.id == app_id)
+        )
+        if app_obj is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        return app_obj
+
+    cleaned = (app_identifier or "").strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="請提供 APP ID 或 APP 名稱",
+        )
+
+    try:
+        parsed_uuid = UUID(cleaned)
+    except ValueError:
+        parsed_uuid = None
+
+    if parsed_uuid is not None:
+        app_obj = await db.scalar(
+            select(App).options(selectinload(App.owner)).where(App.id == parsed_uuid)
+        )
+        if app_obj is not None:
+            return app_obj
+
+    app_obj = await db.scalar(
+        select(App).options(selectinload(App.owner)).where(App.name == cleaned)
+    )
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    return app_obj
+
+
+def _matching_app_grant_sources(
+    grants: list[DataGrant],
+    target_names: dict[tuple[str, UUID], str],
+    app_id_str: str,
+    app_name: str,
+) -> list[DataGrantSource]:
+    return [
+        DataGrantSource(
+            target_type=grant.target_type,  # type: ignore[arg-type]
+            target_id=grant.target_id,
+            target_name=target_names.get((grant.target_type, grant.target_id), ""),
+            subject_type="app",
+            subject_label=app_name,
+        )
+        for grant in grants
+        if grant.subject_type == "app" and grant.subject_id == app_id_str
+    ]
+
+
+@router.get("/data/app-permissions", response_model=AppDataInventoryResponse)
+async def get_app_data_inventory(
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    app_id: Annotated[UUID | None, Query()] = None,
+    app: Annotated[str | None, Query(max_length=128)] = None,
+    source_id: Annotated[UUID | None, Query()] = None,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+) -> AppDataInventoryResponse:
+    """List all data permissions an APP has across Source > Resource > Document."""
+    app_obj = await _resolve_app(app_id=app_id, app_identifier=app, db=db)
+    app_id_str = str(app_obj.id)
+
+    source_stmt = (
+        select(DataSource)
+        .options(
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
+        .order_by(DataSource.name.asc())
+    )
+    if source_id is not None:
+        source_stmt = source_stmt.where(DataSource.id == source_id)
+    sources = list((await db.scalars(source_stmt)).all())
+
+    grant_stmt = (
+        select(DataGrant)
+        .where(DataGrant.subject_type == "app", DataGrant.subject_id == app_id_str)
+        .order_by(DataGrant.created_at.asc())
+    )
+    if source_id is not None:
+        grant_stmt = grant_stmt.where(DataGrant.source_id == source_id)
+    all_grants = list((await db.scalars(grant_stmt)).all())
+
+    grants_by_node_action: dict[tuple[str, UUID, UUID], list[DataGrant]] = {}
+    for grant in all_grants:
+        key = (grant.target_type, grant.target_id, grant.action_id)
+        grants_by_node_action.setdefault(key, []).append(grant)
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    allowed_slots = await lookup_allowed_data_permissions(
+        spicedb,
+        subject_id=app_id_str,
+        subject_type="app",
+    )
+    engine = "spicedb" if allowed_slots is not None else "db_fallback"
+
+    action_filter = action.strip().lower() if action and action.strip() else None
+
+    total_resources = 0
+    total_documents = 0
+    accessible_sources = 0
+    accessible_resources = 0
+    accessible_documents = 0
+    source_results: list[UserDataSourcePermissions] = []
+
+    for src in sources:
+        target_names: dict[tuple[str, UUID], str] = {("source", src.id): src.name}
+        for res in src.resources:
+            target_names[("resource", res.id)] = res.name
+            for doc in res.documents:
+                target_names[("document", doc.id)] = doc.name
+
+        filtered_actions = [
+            act for act in src.actions if action_filter is None or act.name == action_filter
+        ]
+
+        src_decisions: list[DataActionDecision] = []
+        src_allowed: list[str] = []
+        for act in filtered_actions:
+            direct_grants = grants_by_node_action.get(("source", src.id, act.id), [])
+            matched = _matching_app_grant_sources(
+                direct_grants,
+                target_names,
+                app_id_str,
+                app_obj.name,
+            )
+            slot = data_permission_slot_id("source", str(src.id), str(act.id))
+            is_allowed = (slot in allowed_slots) if allowed_slots is not None else len(matched) > 0
+            if is_allowed:
+                src_allowed.append(act.name)
+            src_decisions.append(
+                DataActionDecision(
+                    id=act.id,
+                    name=act.name,
+                    allowed=is_allowed,
+                    sources=matched if is_allowed else [],
+                )
+            )
+        if src_allowed:
+            accessible_sources += 1
+
+        res_results: list[UserDataResourcePermissions] = []
+        for res in src.resources:
+            total_resources += 1
+            res_decisions: list[DataActionDecision] = []
+            res_allowed: list[str] = []
+            for act in filtered_actions:
+                lineage_grants = (
+                    grants_by_node_action.get(("source", src.id, act.id), [])
+                    + grants_by_node_action.get(("resource", res.id, act.id), [])
+                )
+                matched = _matching_app_grant_sources(
+                    lineage_grants,
+                    target_names,
+                    app_id_str,
+                    app_obj.name,
+                )
+                slot = data_permission_slot_id("resource", str(res.id), str(act.id))
+                is_allowed = (
+                    (slot in allowed_slots) if allowed_slots is not None else len(matched) > 0
+                )
+                if is_allowed:
+                    res_allowed.append(act.name)
+                res_decisions.append(
+                    DataActionDecision(
+                        id=act.id,
+                        name=act.name,
+                        allowed=is_allowed,
+                        sources=matched if is_allowed else [],
+                    )
+                )
+            if res_allowed:
+                accessible_resources += 1
+
+            doc_results: list[UserDataDocumentPermissions] = []
+            for doc in res.documents:
+                total_documents += 1
+                doc_decisions: list[DataActionDecision] = []
+                doc_allowed: list[str] = []
+                for act in filtered_actions:
+                    lineage_grants = (
+                        grants_by_node_action.get(("source", src.id, act.id), [])
+                        + grants_by_node_action.get(("resource", res.id, act.id), [])
+                        + grants_by_node_action.get(("document", doc.id, act.id), [])
+                    )
+                    matched = _matching_app_grant_sources(
+                        lineage_grants,
+                        target_names,
+                        app_id_str,
+                        app_obj.name,
+                    )
+                    slot = data_permission_slot_id("document", str(doc.id), str(act.id))
+                    is_allowed = (
+                        (slot in allowed_slots) if allowed_slots is not None else len(matched) > 0
+                    )
+                    if is_allowed:
+                        doc_allowed.append(act.name)
+                    doc_decisions.append(
+                        DataActionDecision(
+                            id=act.id,
+                            name=act.name,
+                            allowed=is_allowed,
+                            sources=matched if is_allowed else [],
+                        )
+                    )
+                if doc_allowed:
+                    accessible_documents += 1
+                doc_results.append(
+                    UserDataDocumentPermissions(
+                        id=doc.id,
+                        name=doc.name,
+                        path=f"{src.name} / {res.name} / {doc.name}",
+                        allowed_actions=doc_allowed,
+                        actions=doc_decisions,
+                    )
+                )
+
+            res_results.append(
+                UserDataResourcePermissions(
+                    id=res.id,
+                    name=res.name,
+                    path=f"{src.name} / {res.name}",
+                    allowed_actions=res_allowed,
+                    actions=res_decisions,
+                    documents=doc_results,
+                )
+            )
+
+        source_results.append(
+            UserDataSourcePermissions(
+                id=src.id,
+                name=src.name,
+                path=src.name,
+                allowed_actions=src_allowed,
+                actions=src_decisions,
+                resources=res_results,
+            )
+        )
+
+    return AppDataInventoryResponse(
+        app=PdpAppSummary(
+            id=app_obj.id,
+            name=app_obj.name,
+            owner_id=app_obj.owner_id,
+            owner_username=app_obj.owner.username,
+        ),
+        spicedb_subject=f"app:{app_id_str}",
+        engine=engine,
+        summary=UserDataInventorySummary(
+            total_sources=len(sources),
+            total_resources=total_resources,
+            total_documents=total_documents,
+            accessible_sources=accessible_sources,
+            accessible_resources=accessible_resources,
+            accessible_documents=accessible_documents,
+        ),
+        sources=source_results,
+    )
+
+
+@router.post("/data/app-check", response_model=AppDataPermissionCheckResponse)
+async def check_app_data_permission(
+    payload: AppDataPermissionCheckRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppDataPermissionCheckResponse:
+    app_obj = await _resolve_app(app_id=payload.app_id, app_identifier=payload.app, db=db)
+    source, resource, doc = await _resolve_target_lineage(
+        payload.target_type,
+        payload.target_id,
+        db,
+    )
+
+    path_parts = [source.name]
+    target_names: dict[tuple[str, UUID], str] = {("source", source.id): source.name}
+    lineage_conditions = [(DataGrant.target_type == "source") & (DataGrant.target_id == source.id)]
+    if resource is not None:
+        path_parts.append(resource.name)
+        target_names[("resource", resource.id)] = resource.name
+        lineage_conditions.append(
+            (DataGrant.target_type == "resource") & (DataGrant.target_id == resource.id)
+        )
+    if doc is not None:
+        path_parts.append(doc.name)
+        target_names[("document", doc.id)] = doc.name
+        lineage_conditions.append(
+            (DataGrant.target_type == "document") & (DataGrant.target_id == doc.id)
+        )
+    path = " / ".join(path_parts)
+
+    matched_action = next((a for a in source.actions if a.name == payload.action), None)
+    spicedb = getattr(request.app.state, "spicedb", None)
+    if matched_action is None:
+        return AppDataPermissionCheckResponse(
+            app_id=app_obj.id,
+            app_name=app_obj.name,
+            target_type=payload.target_type,
+            target_id=payload.target_id,
+            path=path,
+            action=payload.action,
+            action_exists=False,
+            allowed=False,
+            engine="spicedb" if spicedb is not None else "db_fallback",
+            sources=[],
+        )
+
+    lineage_grants = list(
+        (
+            await db.scalars(
+                select(DataGrant).where(
+                    DataGrant.action_id == matched_action.id,
+                    DataGrant.subject_type == "app",
+                    DataGrant.subject_id == str(app_obj.id),
+                    or_(*lineage_conditions),
+                )
+            )
+        ).all()
+    )
+    sources = _matching_app_grant_sources(
+        lineage_grants,
+        target_names,
+        str(app_obj.id),
+        app_obj.name,
+    )
+
+    slot_id = data_permission_slot_id(
+        payload.target_type,
+        str(payload.target_id),
+        str(matched_action.id),
+    )
+    spicedb_decisions = await check_bulk_resource_permissions(
+        spicedb,
+        resource_type="data_permission",
+        resource_ids=[slot_id],
+        permission="allowed",
+        user_id=str(app_obj.id),
+        subject_type="app",
+    )
+    engine = "spicedb" if spicedb_decisions is not None else "db_fallback"
+    allowed = (
+        spicedb_decisions.get(slot_id, False)
+        if spicedb_decisions is not None
+        else len(sources) > 0
+    )
+
+    return AppDataPermissionCheckResponse(
+        app_id=app_obj.id,
+        app_name=app_obj.name,
+        target_type=payload.target_type,
+        target_id=payload.target_id,
+        path=path,
+        action=matched_action.name,
+        action_exists=True,
+        allowed=allowed,
+        engine=engine,
+        sources=sources if allowed else [],
     )

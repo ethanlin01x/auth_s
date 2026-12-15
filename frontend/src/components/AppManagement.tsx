@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { AppDataGrantsPanel } from "@/components/AppDataGrantsPanel";
 import {
   ApiError,
   bindGroupToAction,
@@ -7,12 +8,14 @@ import {
   deleteApp,
   deleteAppAction,
   listApps,
+  listDataSources,
   listGroups,
   listUsers,
   unbindGroupFromAction,
   updateAppAction,
   type AppActionItem,
   type AppItem,
+  type DataSourceItem,
   type GroupItem,
   type User,
 } from "@/lib/api";
@@ -43,6 +46,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
   const [apps, setApps] = useState<AppItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [dataSources, setDataSources] = useState<DataSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -60,14 +64,16 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
     setLoading(true);
     setListError(null);
     try {
-      const [appsData, usersData, groupsData] = await Promise.all([
+      const [appsData, usersData, groupsData, sourcesData] = await Promise.all([
         listApps(token),
         listUsers(token),
         listGroups(token),
+        listDataSources(token),
       ]);
       setApps(appsData);
       setUsers(usersData);
       setGroups(groupsData);
+      setDataSources(sourcesData);
       setOwnerId((prev) =>
         usersData.some((u) => u.id === prev) ? prev : (usersData[0]?.id ?? currentUser.id),
       );
@@ -621,6 +627,23 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                       </div>
                     )}
                   </div>
+
+                  {/* APP -> Data Source/Resource/Document grants */}
+                  <AppDataGrantsPanel
+                    token={token}
+                    appId={appItem.id}
+                    appName={appItem.name}
+                    dataSources={dataSources}
+                    onUnauthorized={onUnauthorized}
+                    onNotice={(msg) => {
+                      setListError(null);
+                      setNotice(msg);
+                    }}
+                    onError={(msg) => {
+                      setNotice(null);
+                      setListError(msg);
+                    }}
+                  />
                 </div>
               );
             })}

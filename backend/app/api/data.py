@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
+from app.models.app import App
 from app.models.data import DataDocument, DataGrant, DataResource, DataSource, DataSourceAction
 from app.models.group import Group
 from app.models.user import User
@@ -88,6 +89,8 @@ def _grant_spicedb_subject(subject_type: str, subject_id: str) -> tuple[str, str
         return "user", "*", ""
     if subject_type == "group":
         return "group", subject_id, "member"
+    if subject_type == "app":
+        return "app", subject_id, ""
     return "user", subject_id, ""
 
 
@@ -151,6 +154,7 @@ async def _serialize_grants(
 ) -> list[DataGrantResponse]:
     user_uuids: set[UUID] = set()
     group_uuids: set[UUID] = set()
+    app_uuids: set[UUID] = set()
     for grant in grants:
         if grant.subject_type == "user":
             try:
@@ -160,6 +164,11 @@ async def _serialize_grants(
         elif grant.subject_type == "group":
             try:
                 group_uuids.add(UUID(grant.subject_id))
+            except ValueError:
+                pass
+        elif grant.subject_type == "app":
+            try:
+                app_uuids.add(UUID(grant.subject_id))
             except ValueError:
                 pass
 
@@ -173,12 +182,19 @@ async def _serialize_grants(
         groups = (await db.scalars(select(Group).where(Group.id.in_(group_uuids)))).all()
         group_map = {str(g.id): g.name for g in groups}
 
+    app_map: dict[str, str] = {}
+    if app_uuids:
+        apps = (await db.scalars(select(App).where(App.id.in_(app_uuids)))).all()
+        app_map = {str(a.id): a.name for a in apps}
+
     responses: list[DataGrantResponse] = []
     for grant in grants:
         if grant.subject_type == "public":
             label = "所有人可用 (user:*)"
         elif grant.subject_type == "group":
             label = group_map.get(grant.subject_id, grant.subject_id)
+        elif grant.subject_type == "app":
+            label = app_map.get(grant.subject_id, grant.subject_id)
         else:
             label = user_map.get(grant.subject_id, grant.subject_id)
 
@@ -650,6 +666,52 @@ async def list_data_grants(
     )
 
 
+@router.get("/grants/by-app/{app_id}", response_model=list[DataGrantResponse])
+async def list_app_data_grants(
+    app_id: UUID,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[DataGrantResponse]:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+
+    grants = list(
+        (
+            await db.scalars(
+                select(DataGrant)
+                .options(selectinload(DataGrant.action))
+                .where(
+                    DataGrant.subject_type == "app",
+                    DataGrant.subject_id == str(app_id),
+                )
+                .order_by(DataGrant.created_at.asc())
+            )
+        ).all()
+    )
+    if not grants:
+        return []
+
+    source_ids = {g.source_id for g in grants}
+    sources = (
+        await db.scalars(
+            select(DataSource)
+            .options(selectinload(DataSource.resources).selectinload(DataResource.documents))
+            .where(DataSource.id.in_(source_ids))
+        )
+    ).all()
+
+    target_paths: dict[tuple[str, UUID], str] = {}
+    for src in sources:
+        target_paths[("source", src.id)] = src.name
+        for res in src.resources:
+            target_paths[("resource", res.id)] = f"{src.name} / {res.name}"
+            for doc in res.documents:
+                target_paths[("document", doc.id)] = f"{src.name} / {res.name} / {doc.name}"
+
+    return await _serialize_grants(grants, target_paths, db)
+
+
 @router.post("/grants", response_model=DataGrantResponse, status_code=status.HTTP_201_CREATED)
 async def create_data_grant(
     payload: DataGrantCreateRequest,
@@ -695,6 +757,18 @@ async def create_data_grant(
         if group is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Group")
         normalized_subject_id = str(group.id)
+    elif payload.subject_type == "app":
+        try:
+            subject_uuid = UUID(payload.subject_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="無效的 APP ID 格式",
+            ) from exc
+        app_obj = await db.scalar(select(App).where(App.id == subject_uuid))
+        if app_obj is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        normalized_subject_id = str(app_obj.id)
     else:
         normalized_subject_id = "*"
 

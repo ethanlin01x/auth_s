@@ -82,7 +82,7 @@ export interface UserAppPermissionsResponse {
 }
 
 export type DataTargetType = "source" | "resource" | "document";
-export type DataSubjectType = "user" | "group" | "public";
+export type DataSubjectType = "user" | "group" | "app" | "public";
 
 export interface DataSourceActionItem {
   id: string;
@@ -209,6 +209,26 @@ export interface UserDataInventoryResponse {
     spicedb_subject: string;
     groups: GroupSummary[];
   };
+  engine: string;
+  summary: {
+    total_sources: number;
+    total_resources: number;
+    total_documents: number;
+    accessible_sources: number;
+    accessible_resources: number;
+    accessible_documents: number;
+  };
+  sources: UserDataSourcePermissions[];
+}
+
+export interface AppDataInventoryResponse {
+  app: {
+    id: string;
+    name: string;
+    owner_id: string;
+    owner_username: string;
+  };
+  spicedb_subject: string;
   engine: string;
   summary: {
     total_sources: number;
@@ -540,6 +560,10 @@ export function deleteDataGrant(token: string, grantId: string): Promise<void> {
   return requestJson<void>(`/api/v1/data/grants/${grantId}`, { method: "DELETE" }, token);
 }
 
+export function listAppDataGrants(token: string, appId: string): Promise<DataGrantItem[]> {
+  return requestJson<DataGrantItem[]>(`/api/v1/data/grants/by-app/${appId}`, { method: "GET" }, token);
+}
+
 export function fetchUserDataPermissions(
   token: string,
   userQuery: string,
@@ -572,6 +596,25 @@ export function fetchUserDataInventory(
   }
   return requestJson<UserDataInventoryResponse>(
     `/api/v1/pdp/data/user-permissions?${params.toString()}`,
+    { method: "GET" },
+    token,
+  );
+}
+
+export function fetchAppDataInventory(
+  token: string,
+  appId: string,
+  options?: { sourceId?: string; action?: string },
+): Promise<AppDataInventoryResponse> {
+  const params = new URLSearchParams({ app_id: appId });
+  if (options?.sourceId) {
+    params.set("source_id", options.sourceId);
+  }
+  if (options?.action?.trim()) {
+    params.set("action", options.action.trim());
+  }
+  return requestJson<AppDataInventoryResponse>(
+    `/api/v1/pdp/data/app-permissions?${params.toString()}`,
     { method: "GET" },
     token,
   );

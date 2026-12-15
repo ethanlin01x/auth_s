@@ -1,14 +1,19 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  fetchAppDataInventory,
   fetchUserDataInventory,
+  listApps,
   listDataSources,
   listUsers,
+  type AppDataInventoryResponse,
+  type AppItem,
   type DataActionDecision,
   type DataSourceItem,
   type DataTargetType,
   type User,
   type UserDataInventoryResponse,
+  type UserDataSourcePermissions,
 } from "@/lib/api";
 
 interface DataPermissionTesterProps {
@@ -16,6 +21,8 @@ interface DataPermissionTesterProps {
   currentUser: User;
   onUnauthorized: () => void;
 }
+
+type TesterSubjectMode = "user" | "app";
 
 const LEVEL_LABEL: Record<DataTargetType, string> = {
   source: "Source",
@@ -69,7 +76,9 @@ function ActionPermissionsRow({
                       ? "bg-sky-500/20 text-sky-200"
                       : src.subject_type === "group"
                         ? "bg-indigo-500/20 text-indigo-200"
-                        : "bg-emerald-500/20 text-emerald-100"
+                        : src.subject_type === "app"
+                          ? "bg-fuchsia-500/20 text-fuchsia-200"
+                          : "bg-emerald-500/20 text-emerald-100"
                   }`}
                 >
                   {LEVEL_LABEL[src.target_type]}: {src.target_name} ·{" "}
@@ -77,7 +86,9 @@ function ActionPermissionsRow({
                     ? "user:*"
                     : src.subject_type === "group"
                       ? `Group ${src.subject_label}`
-                      : `User ${src.subject_label}`}
+                      : src.subject_type === "app"
+                        ? `APP ${src.subject_label}`
+                        : `User ${src.subject_label}`}
                 </span>
               ))}
             </div>
@@ -88,12 +99,39 @@ function ActionPermissionsRow({
   );
 }
 
+function filterAccessibleSources(
+  sources: UserDataSourcePermissions[],
+  onlyAccessible: boolean,
+): UserDataSourcePermissions[] {
+  if (!onlyAccessible) {
+    return sources;
+  }
+  return sources
+    .map((src) => {
+      const filteredResources = src.resources
+        .map((res) => {
+          const filteredDocs = res.documents.filter((doc) => doc.allowed_actions.length > 0);
+          const keepRes = res.allowed_actions.length > 0 || filteredDocs.length > 0;
+          return keepRes ? { ...res, documents: filteredDocs } : null;
+        })
+        .filter((r): r is NonNullable<typeof r> => r !== null);
+
+      const keepSrc = src.allowed_actions.length > 0 || filteredResources.length > 0;
+      return keepSrc ? { ...src, resources: filteredResources } : null;
+    })
+    .filter((s): s is NonNullable<typeof s> => s !== null);
+}
+
 export function DataPermissionTester({
   token,
   currentUser,
   onUnauthorized,
 }: DataPermissionTesterProps) {
+  const [subjectMode, setSubjectMode] = useState<TesterSubjectMode>("user");
+
   const [sourceOptions, setSourceOptions] = useState<DataSourceItem[]>([]);
+  const [appOptions, setAppOptions] = useState<AppItem[]>([]);
+  const [selectedAppId, setSelectedAppId] = useState("");
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [selectedAction, setSelectedAction] = useState("");
   const [onlyAccessible, setOnlyAccessible] = useState(true);
@@ -105,17 +143,23 @@ export function DataPermissionTester({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const comboboxRef = useRef<HTMLDivElement | null>(null);
 
-  const [result, setResult] = useState<UserDataInventoryResponse | null>(null);
+  const [userResult, setUserResult] = useState<UserDataInventoryResponse | null>(null);
+  const [appResult, setAppResult] = useState<AppDataInventoryResponse | null>(null);
   const [querying, setQuerying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    void listDataSources(token)
-      .then((data) => {
-        if (active) {
-          setSourceOptions(data);
+    void Promise.all([listDataSources(token), listApps(token)])
+      .then(([sourcesData, appsData]) => {
+        if (!active) {
+          return;
         }
+        setSourceOptions(sourcesData);
+        setAppOptions(appsData);
+        setSelectedAppId((prev) =>
+          appsData.some((a) => a.id === prev) ? prev : (appsData[0]?.id ?? ""),
+        );
       })
       .catch((err) => {
         if (active && err instanceof ApiError && err.status === 401) {
@@ -138,7 +182,7 @@ export function DataPermissionTester({
   }, []);
 
   useEffect(() => {
-    if (!dropdownOpen) {
+    if (!dropdownOpen || subjectMode !== "user") {
       return;
     }
     let active = true;
@@ -166,7 +210,7 @@ export function DataPermissionTester({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [dropdownOpen, userInput, token, onUnauthorized]);
+  }, [dropdownOpen, subjectMode, userInput, token, onUnauthorized]);
 
   const availableActionNames = useMemo(() => {
     const names = new Set<string>();
@@ -181,11 +225,11 @@ export function DataPermissionTester({
     return Array.from(names).sort();
   }, [sourceOptions, selectedSourceId]);
 
-  const runQuery = useCallback(
+  const runUserQuery = useCallback(
     async (userIdentifier: string) => {
       const cleaned = userIdentifier.trim();
       if (!cleaned) {
-        setResult(null);
+        setUserResult(null);
         return;
       }
       setQuerying(true);
@@ -195,13 +239,13 @@ export function DataPermissionTester({
           sourceId: selectedSourceId || undefined,
           action: selectedAction || undefined,
         });
-        setResult(data);
+        setUserResult(data);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           onUnauthorized();
           return;
         }
-        setResult(null);
+        setUserResult(null);
         setError(err instanceof Error ? err.message : "查詢使用者資料權限失敗");
       } finally {
         setQuerying(false);
@@ -210,21 +254,57 @@ export function DataPermissionTester({
     [token, selectedSourceId, selectedAction, onUnauthorized],
   );
 
+  const runAppQuery = useCallback(
+    async (appId: string) => {
+      if (!appId) {
+        setAppResult(null);
+        return;
+      }
+      setQuerying(true);
+      setError(null);
+      try {
+        const data = await fetchAppDataInventory(token, appId, {
+          sourceId: selectedSourceId || undefined,
+          action: selectedAction || undefined,
+        });
+        setAppResult(data);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        setAppResult(null);
+        setError(err instanceof Error ? err.message : "查詢 APP 資料權限失敗");
+      } finally {
+        setQuerying(false);
+      }
+    },
+    [token, selectedSourceId, selectedAction, onUnauthorized],
+  );
+
   useEffect(() => {
-    if (activeQueryUser.trim()) {
-      void runQuery(activeQueryUser);
+    if (subjectMode === "user") {
+      if (activeQueryUser.trim()) {
+        void runUserQuery(activeQueryUser);
+      }
+    } else if (selectedAppId) {
+      void runAppQuery(selectedAppId);
     }
-  }, [activeQueryUser, runQuery]);
+  }, [subjectMode, activeQueryUser, selectedAppId, runUserQuery, runAppQuery]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const cleaned = userInput.trim();
-    if (!cleaned) {
-      return;
+    if (subjectMode === "user") {
+      const cleaned = userInput.trim();
+      if (!cleaned) {
+        return;
+      }
+      setDropdownOpen(false);
+      setActiveQueryUser(cleaned);
+      void runUserQuery(cleaned);
+    } else if (selectedAppId) {
+      void runAppQuery(selectedAppId);
     }
-    setDropdownOpen(false);
-    setActiveQueryUser(cleaned);
-    void runQuery(cleaned);
   };
 
   const handleSelectCandidate = (identifier: string) => {
@@ -233,28 +313,11 @@ export function DataPermissionTester({
     setDropdownOpen(false);
   };
 
-  const visibleSources = useMemo(() => {
-    if (!result) {
-      return [];
-    }
-    if (!onlyAccessible) {
-      return result.sources;
-    }
-    return result.sources
-      .map((src) => {
-        const filteredResources = src.resources
-          .map((res) => {
-            const filteredDocs = res.documents.filter((doc) => doc.allowed_actions.length > 0);
-            const keepRes = res.allowed_actions.length > 0 || filteredDocs.length > 0;
-            return keepRes ? { ...res, documents: filteredDocs } : null;
-          })
-          .filter((r): r is NonNullable<typeof r> => r !== null);
-
-        const keepSrc = src.allowed_actions.length > 0 || filteredResources.length > 0;
-        return keepSrc ? { ...src, resources: filteredResources } : null;
-      })
-      .filter((s): s is NonNullable<typeof s> => s !== null);
-  }, [result, onlyAccessible]);
+  const activeInventory = subjectMode === "user" ? userResult : appResult;
+  const visibleSources = useMemo(
+    () => (activeInventory ? filterAccessibleSources(activeInventory.sources, onlyAccessible) : []),
+    [activeInventory, onlyAccessible],
+  );
 
   const trimmedInput = userInput.trim();
   const hasExactMatch = suggestions.some(
@@ -264,112 +327,171 @@ export function DataPermissionTester({
   return (
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <div className="mb-4">
-          <h2 className="text-base font-semibold text-white">使用者資料權限測試</h2>
-          <p className="mt-1 text-xs text-slate-400">
-            透過 SpiceDB <code className="text-slate-300">LookupResources</code> 一次盤點某個平台或外部使用者在所有{" "}
-            <code className="text-slate-300">Source &gt; Resource &gt; Document</code> 擁有哪些資料權限
-          </p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-white">資料權限測試</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              透過 SpiceDB <code className="text-slate-300">LookupResources</code> 一次盤點某個{" "}
+              <strong className="text-slate-200">使用者</strong> 或{" "}
+              <strong className="text-slate-200">APP</strong> 在所有{" "}
+              <code className="text-slate-300">Source &gt; Resource &gt; Document</code> 擁有哪些資料權限
+            </p>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+            <button
+              type="button"
+              onClick={() => setSubjectMode("user")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                subjectMode === "user"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              測試使用者 (User)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubjectMode("app")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                subjectMode === "app"
+                  ? "bg-fuchsia-600 text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              測試 APP
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr_0.9fr_auto] sm:items-end">
-            <div ref={comboboxRef} className="relative">
-              <label
-                htmlFor="data-tester-user"
-                className="block text-xs font-medium text-slate-300"
-              >
-                使用者（模糊搜尋或輸入外部 User）
-              </label>
-              <div className="relative mt-1.5">
-                <input
-                  id="data-tester-user"
-                  type="text"
-                  autoComplete="off"
-                  value={userInput}
-                  onFocus={() => setDropdownOpen(true)}
-                  onChange={(e) => {
-                    setUserInput(e.target.value);
-                    setDropdownOpen(true);
-                  }}
-                  placeholder="輸入帳號關鍵字，或外部 User（如 partner@external.io）"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-8 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                />
-                {userInput && (
-                  <button
-                    type="button"
-                    aria-label="清除輸入"
-                    onClick={() => {
-                      setUserInput("");
+            {subjectMode === "user" ? (
+              <div ref={comboboxRef} className="relative">
+                <label
+                  htmlFor="data-tester-user"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  使用者（模糊搜尋或輸入外部 User）
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    id="data-tester-user"
+                    type="text"
+                    autoComplete="off"
+                    value={userInput}
+                    onFocus={() => setDropdownOpen(true)}
+                    onChange={(e) => {
+                      setUserInput(e.target.value);
                       setDropdownOpen(true);
                     }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-
-              {dropdownOpen && (
-                <div className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-                  {searchingUsers ? (
-                    <div className="px-3.5 py-3 text-xs text-slate-400">搜尋使用者中...</div>
-                  ) : (
-                    <>
-                      {suggestions.length > 0 ? (
-                        <div className="py-1">
-                          <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                            平台使用者
-                          </p>
-                          {suggestions.map((user) => (
-                            <button
-                              key={user.id}
-                              type="button"
-                              onClick={() => handleSelectCandidate(user.username)}
-                              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-sm text-slate-200 transition hover:bg-slate-800"
-                            >
-                              <div className="min-w-0">
-                                <span className="font-medium text-white">{user.username}</span>
-                                <p className="truncate font-mono text-[11px] text-slate-500">
-                                  {user.id}
-                                </p>
-                              </div>
-                              {user.groups.length > 0 && (
-                                <span className="shrink-0 text-[11px] text-slate-400">
-                                  {user.groups.map((g) => g.name).join(", ")}
-                                </span>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="px-3.5 py-2.5 text-xs text-slate-500">
-                          找不到相符的平台使用者
-                        </div>
-                      )}
-
-                      {trimmedInput && !hasExactMatch && (
-                        <div className="border-t border-slate-800 py-1">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectCandidate(trimmedInput)}
-                            className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
-                          >
-                            <span>
-                              以外部使用者測試：
-                              <strong className="ml-1 font-mono text-white">{trimmedInput}</strong>
-                            </span>
-                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
-                              External
-                            </span>
-                          </button>
-                        </div>
-                      )}
-                    </>
+                    placeholder="輸入帳號關鍵字，或外部 User（如 partner@external.io）"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-8 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                  {userInput && (
+                    <button
+                      type="button"
+                      aria-label="清除輸入"
+                      onClick={() => {
+                        setUserInput("");
+                        setDropdownOpen(true);
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+                    >
+                      ×
+                    </button>
                   )}
                 </div>
-              )}
-            </div>
+
+                {dropdownOpen && (
+                  <div className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+                    {searchingUsers ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-400">搜尋使用者中...</div>
+                    ) : (
+                      <>
+                        {suggestions.length > 0 ? (
+                          <div className="py-1">
+                            <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                              平台使用者
+                            </p>
+                            {suggestions.map((user) => (
+                              <button
+                                key={user.id}
+                                type="button"
+                                onClick={() => handleSelectCandidate(user.username)}
+                                className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-sm text-slate-200 transition hover:bg-slate-800"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-medium text-white">{user.username}</span>
+                                  <p className="truncate font-mono text-[11px] text-slate-500">
+                                    {user.id}
+                                  </p>
+                                </div>
+                                {user.groups.length > 0 && (
+                                  <span className="shrink-0 text-[11px] text-slate-400">
+                                    {user.groups.map((g) => g.name).join(", ")}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="px-3.5 py-2.5 text-xs text-slate-500">
+                            找不到相符的平台使用者
+                          </div>
+                        )}
+
+                        {trimmedInput && !hasExactMatch && (
+                          <div className="border-t border-slate-800 py-1">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectCandidate(trimmedInput)}
+                              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
+                            >
+                              <span>
+                                以外部使用者測試：
+                                <strong className="ml-1 font-mono text-white">
+                                  {trimmedInput}
+                                </strong>
+                              </span>
+                              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                External
+                              </span>
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="data-tester-app"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  目標 APP
+                </label>
+                <select
+                  id="data-tester-app"
+                  value={selectedAppId}
+                  onChange={(e) => setSelectedAppId(e.target.value)}
+                  disabled={appOptions.length === 0}
+                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-fuchsia-500 disabled:opacity-50"
+                >
+                  {appOptions.length === 0 ? (
+                    <option value="">尚未建立任何 APP</option>
+                  ) : (
+                    appOptions.map((appItem) => (
+                      <option key={appItem.id} value={appItem.id}>
+                        {appItem.name}（Owner: {appItem.owner_username}）
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            )}
 
             <div>
               <label
@@ -420,7 +542,7 @@ export function DataPermissionTester({
 
             <button
               type="submit"
-              disabled={querying || !trimmedInput}
+              disabled={querying || (subjectMode === "user" ? !trimmedInput : !selectedAppId)}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {querying ? "查詢中..." : "查詢資料權限"}
@@ -445,69 +567,91 @@ export function DataPermissionTester({
         )}
       </section>
 
-      {result && (
+      {activeInventory && (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-semibold text-white">
-                  {result.user.username} 的資料權限總覽
-                </h3>
-                {result.user.is_external ? (
-                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-                    外部使用者 (External)
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-                    平台使用者
-                  </span>
-                )}
-                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
-                  Engine: {result.engine}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                {result.user.is_external ? (
-                  <>
-                    SpiceDB Subject：
-                    <code className="text-slate-300">{result.user.spicedb_subject}</code>
-                  </>
-                ) : (
-                  <>
-                    所屬 Group：
-                    {result.user.groups.length > 0
-                      ? result.user.groups.map((g) => g.name).join("、")
-                      : "無"}
-                  </>
-                )}
-              </p>
+              {subjectMode === "user" && userResult ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-semibold text-white">
+                      {userResult.user.username} 的資料權限總覽
+                    </h3>
+                    {userResult.user.is_external ? (
+                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
+                        外部使用者 (External)
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+                        平台使用者
+                      </span>
+                    )}
+                    <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
+                      Engine: {userResult.engine}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {userResult.user.is_external ? (
+                      <>
+                        SpiceDB Subject：
+                        <code className="text-slate-300">{userResult.user.spicedb_subject}</code>
+                      </>
+                    ) : (
+                      <>
+                        所屬 Group：
+                        {userResult.user.groups.length > 0
+                          ? userResult.user.groups.map((g) => g.name).join("、")
+                          : "無"}
+                      </>
+                    )}
+                  </p>
+                </>
+              ) : appResult ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-semibold text-white">
+                      APP「{appResult.app.name}」的資料權限總覽
+                    </h3>
+                    <span className="rounded-full bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-300 ring-1 ring-fuchsia-500/30">
+                      APP
+                    </span>
+                    <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
+                      Engine: {appResult.engine}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Owner：{appResult.app.owner_username} · SpiceDB Subject：
+                    <code className="text-slate-300">{appResult.spicedb_subject}</code>
+                  </p>
+                </>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5">
                 <p className="text-[10px] uppercase tracking-wider text-slate-400">Sources</p>
                 <p className="text-sm font-semibold text-white">
-                  {result.summary.accessible_sources}
+                  {activeInventory.summary.accessible_sources}
                   <span className="text-xs font-normal text-slate-500">
-                    /{result.summary.total_sources}
+                    /{activeInventory.summary.total_sources}
                   </span>
                 </p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5">
                 <p className="text-[10px] uppercase tracking-wider text-slate-400">Resources</p>
                 <p className="text-sm font-semibold text-white">
-                  {result.summary.accessible_resources}
+                  {activeInventory.summary.accessible_resources}
                   <span className="text-xs font-normal text-slate-500">
-                    /{result.summary.total_resources}
+                    /{activeInventory.summary.total_resources}
                   </span>
                 </p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5">
                 <p className="text-[10px] uppercase tracking-wider text-slate-400">Documents</p>
                 <p className="text-sm font-semibold text-white">
-                  {result.summary.accessible_documents}
+                  {activeInventory.summary.accessible_documents}
                   <span className="text-xs font-normal text-slate-500">
-                    /{result.summary.total_documents}
+                    /{activeInventory.summary.total_documents}
                   </span>
                 </p>
               </div>
@@ -515,13 +659,16 @@ export function DataPermissionTester({
           </div>
 
           <div className="mt-5 space-y-4">
-            {result.summary.total_sources === 0 ? (
+            {activeInventory.summary.total_sources === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
                 系統尚未建立任何 Source，請先至「資料權限」建立資料階層。
               </div>
             ) : visibleSources.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
-                <p>此使用者在目前篩選條件下沒有任何資料權限。</p>
+                <p>
+                  此{subjectMode === "user" ? "使用者" : " APP "}
+                  在目前篩選條件下沒有任何資料權限。
+                </p>
                 {onlyAccessible && (
                   <button
                     type="button"

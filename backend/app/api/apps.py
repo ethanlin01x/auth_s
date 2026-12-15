@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.app import App, AppAction, AppActionGroup
+from app.models.data import DataGrant
 from app.models.group import Group
 from app.models.user import User
 from app.schemas.app import (
@@ -24,6 +25,7 @@ from app.schemas.auth import GroupSummary
 from app.spicedb.client import (
     delete_relationship,
     delete_resource_relationships,
+    delete_subject_relationships,
     touch_relationship,
 )
 
@@ -140,6 +142,12 @@ async def delete_app(
 
     action_ids = [str(action.id) for action in app_obj.actions]
 
+    await db.execute(
+        delete(DataGrant).where(
+            DataGrant.subject_type == "app",
+            DataGrant.subject_id == str(app_id),
+        )
+    )
     await db.delete(app_obj)
     await db.commit()
 
@@ -151,6 +159,7 @@ async def delete_app(
             resource_id=action_id,
         )
     await delete_resource_relationships(spicedb, resource_type="app", resource_id=str(app_id))
+    await delete_subject_relationships(spicedb, subject_type="app", subject_id=str(app_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

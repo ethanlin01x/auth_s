@@ -383,3 +383,140 @@ async def test_user_data_inventory_across_multiple_sources(client: AsyncClient) 
     assert ext_inv["summary"]["accessible_sources"] == 0
     assert ext_inv["summary"]["accessible_resources"] == 1
     assert ext_inv["summary"]["accessible_documents"] == 0
+
+
+async def test_app_data_permissions_inheritance_and_cleanup(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    app_obj = (
+        await client.post("/api/v1/apps", json={"name": "etl-worker"}, headers=headers)
+    ).json()
+    src = (
+        await client.post("/api/v1/data/sources", json={"name": "warehouse"}, headers=headers)
+    ).json()
+    actions = {a["name"]: a for a in src["actions"]}
+    res = (
+        await client.post(
+            f"/api/v1/data/sources/{src['id']}/resources",
+            json={"name": "billing"},
+            headers=headers,
+        )
+    ).json()
+    doc = (
+        await client.post(
+            f"/api/v1/data/resources/{res['id']}/documents",
+            json={"name": "invoices"},
+            headers=headers,
+        )
+    ).json()
+
+    # Public user:* grant on `delete` should NOT grant permission to an APP
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "source",
+            "target_id": src["id"],
+            "action_id": actions["delete"]["id"],
+            "subject_type": "public",
+        },
+        headers=headers,
+    )
+
+    # Grant APP `select` on Source and `insert` on Document
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "source",
+            "target_id": src["id"],
+            "action_id": actions["select"]["id"],
+            "subject_type": "app",
+            "subject_id": app_obj["id"],
+        },
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "document",
+            "target_id": doc["id"],
+            "action_id": actions["insert"]["id"],
+            "subject_type": "app",
+            "subject_id": app_obj["id"],
+        },
+        headers=headers,
+    )
+
+    # List grants by APP
+    by_app = (
+        await client.get(f"/api/v1/data/grants/by-app/{app_obj['id']}", headers=headers)
+    ).json()
+    assert len(by_app) == 2
+    assert {g["target_name"] for g in by_app} == {"warehouse", "warehouse / billing / invoices"}
+
+    # APP data inventory shows inherited select + direct insert on Document (not public delete)
+    inv = (
+        await client.get(
+            "/api/v1/pdp/data/app-permissions",
+            params={"app_id": app_obj["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert inv["summary"]["accessible_sources"] == 1
+    assert inv["summary"]["accessible_resources"] == 1
+    assert inv["summary"]["accessible_documents"] == 1
+    assert inv["sources"][0]["allowed_actions"] == ["select"]
+    assert inv["sources"][0]["resources"][0]["allowed_actions"] == ["select"]
+    assert sorted(inv["sources"][0]["resources"][0]["documents"][0]["allowed_actions"]) == [
+        "insert",
+        "select",
+    ]
+
+    # Single decision check by APP name
+    chk_ok = (
+        await client.post(
+            "/api/v1/pdp/data/app-check",
+            json={
+                "app": "etl-worker",
+                "target_type": "document",
+                "target_id": doc["id"],
+                "action": "select",
+            },
+            headers=headers,
+        )
+    ).json()
+    assert chk_ok["allowed"] is True
+    assert chk_ok["sources"][0]["subject_type"] == "app"
+
+    chk_denied = (
+        await client.post(
+            "/api/v1/pdp/data/app-check",
+            json={
+                "app_id": app_obj["id"],
+                "target_type": "resource",
+                "target_id": res["id"],
+                "action": "insert",
+            },
+            headers=headers,
+        )
+    ).json()
+    assert chk_denied["allowed"] is False
+
+    # Deleting APP cleans up its data grants
+    del_app = await client.delete(f"/api/v1/apps/{app_obj['id']}", headers=headers)
+    assert del_app.status_code == 204
+    src_grants = (
+        await client.get(
+            "/api/v1/data/grants",
+            params={"target_type": "source", "target_id": src["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert [g["subject_type"] for g in src_grants["direct_grants"]] == ["public"]

@@ -11,10 +11,12 @@ import {
   deleteDataResource,
   deleteDataSource,
   deleteDataSourceAction,
+  listApps,
   listDataGrants,
   listDataSources,
   listGroups,
   listUsers,
+  type AppItem,
   type DataDocumentItem,
   type DataNodeGrantsResponse,
   type DataResourceItem,
@@ -71,6 +73,13 @@ function SubjectBadge({
       </span>
     );
   }
+  if (subjectType === "app") {
+    return (
+      <span className="rounded-full border border-fuchsia-500/30 bg-fuchsia-500/10 px-2 py-0.5 text-xs font-medium text-fuchsia-200">
+        APP: {label}
+      </span>
+    );
+  }
   return (
     <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-200">
       User: {label}
@@ -82,6 +91,7 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
   const [sources, setSources] = useState<DataSourceItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [apps, setApps] = useState<AppItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -108,14 +118,16 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
     setLoading(true);
     setError(null);
     try {
-      const [sourcesData, usersData, groupsData] = await Promise.all([
+      const [sourcesData, usersData, groupsData, appsData] = await Promise.all([
         listDataSources(token),
         listUsers(token),
         listGroups(token),
+        listApps(token),
       ]);
       setSources(sourcesData);
       setUsers(usersData);
       setGroups(groupsData);
+      setApps(appsData);
       setSelected((prev) => {
         if (prev) {
           const exists = sourcesData.some(
@@ -225,10 +237,12 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
       );
     } else if (grantSubjectType === "user") {
       setGrantSubjectId((prev) => (users.some((u) => u.id === prev) ? prev : (users[0]?.id ?? "")));
+    } else if (grantSubjectType === "app") {
+      setGrantSubjectId((prev) => (apps.some((a) => a.id === prev) ? prev : (apps[0]?.id ?? "")));
     } else {
       setGrantSubjectId("*");
     }
-  }, [grantSubjectType, groups, users]);
+  }, [grantSubjectType, groups, users, apps]);
 
   const handleCreateSource = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -882,6 +896,7 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
                     >
                       <option value="group">Group</option>
                       <option value="user">User</option>
+                      <option value="app">APP</option>
                       <option value="public">所有人可用 (user:*)</option>
                     </select>
                   </div>
@@ -911,6 +926,24 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
                           groups.map((group) => (
                             <option key={group.id} value={group.id}>
                               {group.name}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    ) : grantSubjectType === "app" ? (
+                      <select
+                        id="grant-subject-id"
+                        value={grantSubjectId}
+                        onChange={(e) => setGrantSubjectId(e.target.value)}
+                        disabled={apps.length === 0}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
+                      >
+                        {apps.length === 0 ? (
+                          <option value="">尚未建立 APP</option>
+                        ) : (
+                          apps.map((appItem) => (
+                            <option key={appItem.id} value={appItem.id}>
+                              {appItem.name}
                             </option>
                           ))
                         )}

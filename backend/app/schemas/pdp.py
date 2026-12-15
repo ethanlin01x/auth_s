@@ -200,3 +200,54 @@ class UserDataInventoryResponse(BaseModel):
     engine: str
     summary: UserDataInventorySummary
     sources: list[UserDataSourcePermissions] = Field(default_factory=list)
+
+
+class AppDataInventoryResponse(BaseModel):
+    app: PdpAppSummary
+    spicedb_subject: str
+    engine: str
+    summary: UserDataInventorySummary
+    sources: list[UserDataSourcePermissions] = Field(default_factory=list)
+
+
+class AppDataPermissionCheckRequest(BaseModel):
+    app_id: UUID | None = None
+    app: str | None = Field(default=None, max_length=128)
+    target_type: Literal["source", "resource", "document"]
+    target_id: UUID
+    action: str = Field(min_length=1, max_length=64)
+
+    @field_validator("app")
+    @classmethod
+    def strip_app(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("action")
+    @classmethod
+    def normalize_action(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not cleaned:
+            raise ValueError("Action 名稱不可為空白")
+        return cleaned
+
+    @model_validator(mode="after")
+    def require_app_identifier(self) -> "AppDataPermissionCheckRequest":
+        if self.app_id is None and self.app is None:
+            raise ValueError("必須提供 app_id 或 app")
+        return self
+
+
+class AppDataPermissionCheckResponse(BaseModel):
+    app_id: UUID
+    app_name: str
+    target_type: DataTargetType
+    target_id: UUID
+    path: str
+    action: str
+    action_exists: bool
+    allowed: bool
+    engine: str
+    sources: list[DataGrantSource] = Field(default_factory=list)

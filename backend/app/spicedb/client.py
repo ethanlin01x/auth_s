@@ -247,15 +247,16 @@ async def check_bulk_resource_permissions(
     resource_ids: list[str],
     permission: str,
     user_id: str,
+    subject_type: str = "user",
 ) -> dict[str, bool] | None:
-    """Evaluate a permission for a user across multiple resources via SpiceDB."""
+    """Evaluate a permission for a subject across multiple resources via SpiceDB."""
     if client is None:
         return None
     if not resource_ids:
         return {}
 
     subject = SubjectReference(
-        object=ObjectReference(object_type="user", object_id=user_id),
+        object=ObjectReference(object_type=subject_type, object_id=user_id),
     )
     items = [
         CheckBulkPermissionsRequestItem(
@@ -284,9 +285,10 @@ async def check_bulk_resource_permissions(
 
 async def lookup_allowed_data_permissions(
     client: AsyncClient | None,
-    user_id: str,
+    subject_id: str,
+    subject_type: str = "user",
 ) -> set[str] | None:
-    """Return all data_permission slot IDs where the user has `allowed` via SpiceDB."""
+    """Return all data_permission slot IDs where the subject has `allowed` via SpiceDB."""
     if client is None:
         return None
 
@@ -296,7 +298,7 @@ async def lookup_allowed_data_permissions(
             resource_object_type="data_permission",
             permission="allowed",
             subject=SubjectReference(
-                object=ObjectReference(object_type="user", object_id=user_id),
+                object=ObjectReference(object_type=subject_type, object_id=subject_id),
             ),
         )
     )
