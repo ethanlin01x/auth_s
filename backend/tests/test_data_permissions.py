@@ -520,3 +520,166 @@ async def test_app_data_permissions_inheritance_and_cleanup(client: AsyncClient)
         )
     ).json()
     assert [g["subject_type"] for g in src_grants["direct_grants"]] == ["public"]
+
+
+async def test_user_and_app_intersection_permissions(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    alice = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "alice_inter", "password": "secret123"},
+            headers=headers,
+        )
+    ).json()
+    bi_app = (
+        await client.post("/api/v1/apps", json={"name": "bi-portal"}, headers=headers)
+    ).json()
+    src = (
+        await client.post("/api/v1/data/sources", json={"name": "crm_db"}, headers=headers)
+    ).json()
+    actions = {a["name"]: a for a in src["actions"]}
+    res = (
+        await client.post(
+            f"/api/v1/data/sources/{src['id']}/resources",
+            json={"name": "accounts"},
+            headers=headers,
+        )
+    ).json()
+    doc = (
+        await client.post(
+            f"/api/v1/data/resources/{res['id']}/documents",
+            json={"name": "contacts"},
+            headers=headers,
+        )
+    ).json()
+
+    # User alice has: select (Source) + update (Resource)
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "source",
+            "target_id": src["id"],
+            "action_id": actions["select"]["id"],
+            "subject_type": "user",
+            "subject_id": alice["id"],
+        },
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "resource",
+            "target_id": res["id"],
+            "action_id": actions["update"]["id"],
+            "subject_type": "user",
+            "subject_id": alice["id"],
+        },
+        headers=headers,
+    )
+
+    # APP bi-portal has: select (Source) + insert (Document)
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "source",
+            "target_id": src["id"],
+            "action_id": actions["select"]["id"],
+            "subject_type": "app",
+            "subject_id": bi_app["id"],
+        },
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "document",
+            "target_id": doc["id"],
+            "action_id": actions["insert"]["id"],
+            "subject_type": "app",
+            "subject_id": bi_app["id"],
+        },
+        headers=headers,
+    )
+
+    # 1. Single-target permissions intersection -> only `select`
+    perms = (
+        await client.get(
+            "/api/v1/pdp/data/permissions",
+            params={
+                "user": "alice_inter",
+                "app_id": bi_app["id"],
+                "target_type": "document",
+                "target_id": doc["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+    assert perms["intersection_mode"] is True
+    assert perms["app"]["name"] == "bi-portal"
+    assert perms["allowed_actions"] == ["select"]
+    by_name = {a["name"]: a for a in perms["actions"]}
+    assert by_name["select"]["allowed"] is True
+    assert by_name["select"]["user_allowed"] is True
+    assert by_name["select"]["app_allowed"] is True
+    assert by_name["update"]["allowed"] is False
+    assert by_name["update"]["user_allowed"] is True
+    assert by_name["update"]["app_allowed"] is False
+    assert by_name["insert"]["allowed"] is False
+    assert by_name["insert"]["user_allowed"] is False
+    assert by_name["insert"]["app_allowed"] is True
+
+    # 2. Single-decision check API with user + app
+    chk_sel = (
+        await client.post(
+            "/api/v1/pdp/data/check",
+            json={
+                "user": "alice_inter",
+                "app": "bi-portal",
+                "target_type": "document",
+                "target_id": doc["id"],
+                "action": "select",
+            },
+            headers=headers,
+        )
+    ).json()
+    assert chk_sel["intersection_mode"] is True
+    assert chk_sel["allowed"] is True
+
+    chk_upd = (
+        await client.post(
+            "/api/v1/pdp/data/check",
+            json={
+                "user": "alice_inter",
+                "app": "bi-portal",
+                "target_type": "document",
+                "target_id": doc["id"],
+                "action": "update",
+            },
+            headers=headers,
+        )
+    ).json()
+    assert chk_upd["allowed"] is False
+    assert chk_upd["user_allowed"] is True
+    assert chk_upd["app_allowed"] is False
+
+    # 3. Full inventory intersection API
+    inv = (
+        await client.get(
+            "/api/v1/pdp/data/user-permissions",
+            params={"user": "alice_inter", "app_id": bi_app["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert inv["intersection_mode"] is True
+    assert inv["app"]["name"] == "bi-portal"
+    doc_node = inv["sources"][0]["resources"][0]["documents"][0]
+    assert doc_node["allowed_actions"] == ["select"]

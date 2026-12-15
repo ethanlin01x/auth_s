@@ -93,7 +93,10 @@ class DataActionDecision(BaseModel):
     id: UUID
     name: str
     allowed: bool
+    user_allowed: bool | None = None
+    app_allowed: bool | None = None
     sources: list[DataGrantSource] = Field(default_factory=list)
+    app_sources: list[DataGrantSource] = Field(default_factory=list)
 
 
 class DataTargetSummary(BaseModel):
@@ -110,6 +113,8 @@ class DataTargetSummary(BaseModel):
 
 class UserDataPermissionsResponse(BaseModel):
     user: PdpUserSummary
+    app: PdpAppSummary | None = None
+    intersection_mode: bool = False
     target: DataTargetSummary
     engine: str
     allowed_actions: list[str]
@@ -119,13 +124,15 @@ class UserDataPermissionsResponse(BaseModel):
 class DataPermissionCheckRequest(BaseModel):
     user_id: UUID | None = None
     user: str | None = Field(default=None, max_length=128)
+    app_id: UUID | None = None
+    app: str | None = Field(default=None, max_length=128)
     target_type: Literal["source", "resource", "document"]
     target_id: UUID
     action: str = Field(min_length=1, max_length=64)
 
-    @field_validator("user")
+    @field_validator("user", "app")
     @classmethod
-    def strip_user(cls, value: str | None) -> str | None:
+    def strip_optional_str(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
@@ -150,14 +157,20 @@ class DataPermissionCheckResponse(BaseModel):
     user_id: UUID | None = None
     user: str
     is_external: bool = False
+    app_id: UUID | None = None
+    app_name: str | None = None
+    intersection_mode: bool = False
     target_type: DataTargetType
     target_id: UUID
     path: str
     action: str
     action_exists: bool
     allowed: bool
+    user_allowed: bool
+    app_allowed: bool | None = None
     engine: str
     sources: list[DataGrantSource] = Field(default_factory=list)
+    app_sources: list[DataGrantSource] = Field(default_factory=list)
 
 
 class UserDataDocumentPermissions(BaseModel):
@@ -197,6 +210,8 @@ class UserDataInventorySummary(BaseModel):
 
 class UserDataInventoryResponse(BaseModel):
     user: PdpUserSummary
+    app: PdpAppSummary | None = None
+    intersection_mode: bool = False
     engine: str
     summary: UserDataInventorySummary
     sources: list[UserDataSourcePermissions] = Field(default_factory=list)

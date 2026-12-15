@@ -39,6 +39,7 @@ export function PermissionExplorer({
   const [selectedAppId, setSelectedAppId] = useState("");
 
   const [dataSources, setDataSources] = useState<DataSourceItem[]>([]);
+  const [selectedDataAppId, setSelectedDataAppId] = useState("");
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [selectedResourceId, setSelectedResourceId] = useState("");
   const [selectedDocumentId, setSelectedDocumentId] = useState("");
@@ -191,6 +192,7 @@ export function PermissionExplorer({
             cleaned,
             activeDataTarget.type,
             activeDataTarget.id,
+            selectedDataAppId || undefined,
           );
           setDataResult(data);
         } catch (err) {
@@ -205,7 +207,7 @@ export function PermissionExplorer({
         }
       }
     },
-    [mode, selectedAppId, activeDataTarget, token, onUnauthorized],
+    [mode, selectedAppId, selectedDataAppId, activeDataTarget, token, onUnauthorized],
   );
 
   useEffect(() => {
@@ -412,7 +414,29 @@ export function PermissionExplorer({
               </select>
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div>
+                <label
+                  htmlFor="pdp-data-app"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  透過 APP（選填，計算交集）
+                </label>
+                <select
+                  id="pdp-data-app"
+                  value={selectedDataAppId}
+                  onChange={(e) => setSelectedDataAppId(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-fuchsia-500"
+                >
+                  <option value="">（不限 APP，僅查 User）</option>
+                  {apps.map((appItem) => (
+                    <option key={appItem.id} value={appItem.id}>
+                      {appItem.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label htmlFor="pdp-source" className="block text-xs font-medium text-slate-300">
                   Source
@@ -640,8 +664,15 @@ export function PermissionExplorer({
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-semibold text-white">
-                  {dataResult.user.username} → {dataResult.target.path}
+                  {dataResult.intersection_mode && dataResult.app
+                    ? `${dataResult.user.username}（透過 ${dataResult.app.name}）→ ${dataResult.target.path}`
+                    : `${dataResult.user.username} → ${dataResult.target.path}`}
                 </h3>
+                {dataResult.intersection_mode && (
+                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/30">
+                    交集 (User ∩ APP)
+                  </span>
+                )}
                 <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-300 ring-1 ring-indigo-500/30">
                   {LEVEL_LABEL[dataResult.target.target_type]}
                 </span>
@@ -719,33 +750,43 @@ export function PermissionExplorer({
                         {item.name}
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                            item.allowed
-                              ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                              : "bg-slate-800 text-slate-400 ring-1 ring-slate-700"
-                          }`}
-                        >
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              item.allowed ? "bg-emerald-400" : "bg-slate-500"
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              item.allowed
+                                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                                : "bg-slate-800 text-slate-400 ring-1 ring-slate-700"
                             }`}
-                          />
-                          {item.allowed ? "允許 (Allow)" : "拒絕 (Deny)"}
-                        </span>
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                item.allowed ? "bg-emerald-400" : "bg-slate-500"
+                              }`}
+                            />
+                            {item.allowed ? "允許 (Allow)" : "拒絕 (Deny)"}
+                          </span>
+                          {dataResult.intersection_mode && (
+                            <span className="text-[11px] text-slate-400">
+                              User {item.user_allowed ? "✓" : "✗"} / APP{" "}
+                              {item.app_allowed ? "✓" : "✗"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
-                        {item.sources.length > 0 ? (
+                        {item.sources.length > 0 || (item.app_sources?.length ?? 0) > 0 ? (
                           <div className="flex flex-wrap gap-1.5">
-                            {item.sources.map((src, idx) => (
+                            {[...item.sources, ...(item.app_sources ?? [])].map((src, idx) => (
                               <span
-                                key={`${src.target_id}-${src.subject_label}-${idx}`}
+                                key={`${src.target_id}-${src.subject_type}-${src.subject_label}-${idx}`}
                                 className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
                                   src.subject_type === "public"
                                     ? "border-sky-500/40 bg-sky-500/15 text-sky-200"
                                     : src.subject_type === "group"
                                       ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-200"
-                                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                                      : src.subject_type === "app"
+                                        ? "border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-200"
+                                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
                                 }`}
                               >
                                 {LEVEL_LABEL[src.target_type]}: {src.target_name} ·{" "}
@@ -753,7 +794,9 @@ export function PermissionExplorer({
                                   ? src.subject_label
                                   : src.subject_type === "group"
                                     ? `Group ${src.subject_label}`
-                                    : `User ${src.subject_label}`}
+                                    : src.subject_type === "app"
+                                      ? `APP ${src.subject_label}`
+                                      : `User ${src.subject_label}`}
                               </span>
                             ))}
                           </div>

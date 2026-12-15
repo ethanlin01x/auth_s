@@ -22,7 +22,7 @@ interface DataPermissionTesterProps {
   onUnauthorized: () => void;
 }
 
-type TesterSubjectMode = "user" | "app";
+type TesterSubjectMode = "combined" | "user" | "app";
 
 const LEVEL_LABEL: Record<DataTargetType, string> = {
   source: "Source",
@@ -36,14 +36,21 @@ function ActionPermissionsRow({
   name,
   allowedActions,
   actions,
+  intersectionMode,
+  showBlockedBreakdown,
 }: {
   badge: string;
   badgeClass: string;
   name: string;
   allowedActions: string[];
   actions: DataActionDecision[];
+  intersectionMode: boolean;
+  showBlockedBreakdown: boolean;
 }) {
   const allowedDecisions = actions.filter((a) => a.allowed);
+  const partialBlocked = intersectionMode
+    ? actions.filter((a) => !a.allowed && (a.user_allowed || a.app_allowed))
+    : [];
 
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 py-2">
@@ -55,44 +62,65 @@ function ActionPermissionsRow({
       </div>
 
       <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
-        {allowedActions.length === 0 ? (
+        {allowedActions.length === 0 && (!showBlockedBreakdown || partialBlocked.length === 0) ? (
           <span className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-500">
             無權限
           </span>
         ) : (
-          allowedDecisions.map((decision) => (
-            <div
-              key={decision.id}
-              className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5"
-            >
-              <span className="font-mono text-xs font-semibold text-emerald-200">
-                {decision.name}
-              </span>
-              {decision.sources.map((src, idx) => (
-                <span
-                  key={`${src.target_id}-${src.subject_label}-${idx}`}
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                    src.subject_type === "public"
-                      ? "bg-sky-500/20 text-sky-200"
-                      : src.subject_type === "group"
-                        ? "bg-indigo-500/20 text-indigo-200"
-                        : src.subject_type === "app"
-                          ? "bg-fuchsia-500/20 text-fuchsia-200"
-                          : "bg-emerald-500/20 text-emerald-100"
-                  }`}
+          <>
+            {allowedDecisions.map((decision) => {
+              const allSources = [...decision.sources, ...(decision.app_sources ?? [])];
+              return (
+                <div
+                  key={decision.id}
+                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5"
                 >
-                  {LEVEL_LABEL[src.target_type]}: {src.target_name} ·{" "}
-                  {src.subject_type === "public"
-                    ? "user:*"
-                    : src.subject_type === "group"
-                      ? `Group ${src.subject_label}`
-                      : src.subject_type === "app"
-                        ? `APP ${src.subject_label}`
-                        : `User ${src.subject_label}`}
-                </span>
+                  <span className="font-mono text-xs font-semibold text-emerald-200">
+                    {decision.name}
+                  </span>
+                  {allSources.map((src, idx) => (
+                    <span
+                      key={`${src.target_id}-${src.subject_type}-${src.subject_label}-${idx}`}
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                        src.subject_type === "public"
+                          ? "bg-sky-500/20 text-sky-200"
+                          : src.subject_type === "group"
+                            ? "bg-indigo-500/20 text-indigo-200"
+                            : src.subject_type === "app"
+                              ? "bg-fuchsia-500/20 text-fuchsia-200"
+                              : "bg-emerald-500/20 text-emerald-100"
+                      }`}
+                    >
+                      {LEVEL_LABEL[src.target_type]}: {src.target_name} ·{" "}
+                      {src.subject_type === "public"
+                        ? "user:*"
+                        : src.subject_type === "group"
+                          ? `Group ${src.subject_label}`
+                          : src.subject_type === "app"
+                            ? `APP ${src.subject_label}`
+                            : `User ${src.subject_label}`}
+                    </span>
+                  ))}
+                </div>
+              );
+            })}
+
+            {showBlockedBreakdown &&
+              partialBlocked.map((decision) => (
+                <div
+                  key={`blocked-${decision.id}`}
+                  title="交集未通過：僅單方有權限"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200"
+                >
+                  <span className="font-mono font-semibold line-through opacity-80">
+                    {decision.name}
+                  </span>
+                  <span className="text-[10px] text-amber-300/90">
+                    {decision.user_allowed ? "User ✓ / APP ✗" : "User ✗ / APP ✓"}
+                  </span>
+                </div>
               ))}
-            </div>
-          ))
+          </>
         )}
       </div>
     </div>
@@ -127,7 +155,7 @@ export function DataPermissionTester({
   currentUser,
   onUnauthorized,
 }: DataPermissionTesterProps) {
-  const [subjectMode, setSubjectMode] = useState<TesterSubjectMode>("user");
+  const [subjectMode, setSubjectMode] = useState<TesterSubjectMode>("combined");
 
   const [sourceOptions, setSourceOptions] = useState<DataSourceItem[]>([]);
   const [appOptions, setAppOptions] = useState<AppItem[]>([]);
@@ -135,6 +163,7 @@ export function DataPermissionTester({
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [selectedAction, setSelectedAction] = useState("");
   const [onlyAccessible, setOnlyAccessible] = useState(true);
+  const [showBlockedBreakdown, setShowBlockedBreakdown] = useState(true);
 
   const [userInput, setUserInput] = useState(currentUser.username);
   const [activeQueryUser, setActiveQueryUser] = useState(currentUser.username);
@@ -182,7 +211,7 @@ export function DataPermissionTester({
   }, []);
 
   useEffect(() => {
-    if (!dropdownOpen || subjectMode !== "user") {
+    if (!dropdownOpen || subjectMode === "app") {
       return;
     }
     let active = true;
@@ -225,8 +254,8 @@ export function DataPermissionTester({
     return Array.from(names).sort();
   }, [sourceOptions, selectedSourceId]);
 
-  const runUserQuery = useCallback(
-    async (userIdentifier: string) => {
+  const runUserOrCombinedQuery = useCallback(
+    async (userIdentifier: string, appId?: string) => {
       const cleaned = userIdentifier.trim();
       if (!cleaned) {
         setUserResult(null);
@@ -236,6 +265,7 @@ export function DataPermissionTester({
       setError(null);
       try {
         const data = await fetchUserDataInventory(token, cleaned, {
+          appId: appId || undefined,
           sourceId: selectedSourceId || undefined,
           action: selectedAction || undefined,
         });
@@ -246,7 +276,7 @@ export function DataPermissionTester({
           return;
         }
         setUserResult(null);
-        setError(err instanceof Error ? err.message : "查詢使用者資料權限失敗");
+        setError(err instanceof Error ? err.message : "查詢資料權限失敗");
       } finally {
         setQuerying(false);
       }
@@ -283,25 +313,39 @@ export function DataPermissionTester({
   );
 
   useEffect(() => {
-    if (subjectMode === "user") {
+    if (subjectMode === "combined") {
+      if (activeQueryUser.trim() && selectedAppId) {
+        void runUserOrCombinedQuery(activeQueryUser, selectedAppId);
+      } else {
+        setUserResult(null);
+      }
+    } else if (subjectMode === "user") {
       if (activeQueryUser.trim()) {
-        void runUserQuery(activeQueryUser);
+        void runUserOrCombinedQuery(activeQueryUser, undefined);
       }
     } else if (selectedAppId) {
       void runAppQuery(selectedAppId);
     }
-  }, [subjectMode, activeQueryUser, selectedAppId, runUserQuery, runAppQuery]);
+  }, [subjectMode, activeQueryUser, selectedAppId, runUserOrCombinedQuery, runAppQuery]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (subjectMode === "user") {
+    if (subjectMode === "combined") {
+      const cleaned = userInput.trim();
+      if (!cleaned || !selectedAppId) {
+        return;
+      }
+      setDropdownOpen(false);
+      setActiveQueryUser(cleaned);
+      void runUserOrCombinedQuery(cleaned, selectedAppId);
+    } else if (subjectMode === "user") {
       const cleaned = userInput.trim();
       if (!cleaned) {
         return;
       }
       setDropdownOpen(false);
       setActiveQueryUser(cleaned);
-      void runUserQuery(cleaned);
+      void runUserOrCombinedQuery(cleaned, undefined);
     } else if (selectedAppId) {
       void runAppQuery(selectedAppId);
     }
@@ -313,7 +357,7 @@ export function DataPermissionTester({
     setDropdownOpen(false);
   };
 
-  const activeInventory = subjectMode === "user" ? userResult : appResult;
+  const activeInventory = subjectMode === "app" ? appResult : userResult;
   const visibleSources = useMemo(
     () => (activeInventory ? filterAccessibleSources(activeInventory.sources, onlyAccessible) : []),
     [activeInventory, onlyAccessible],
@@ -323,22 +367,39 @@ export function DataPermissionTester({
   const hasExactMatch = suggestions.some(
     (u) => u.username.toLowerCase() === trimmedInput.toLowerCase() || u.id === trimmedInput,
   );
+  const isIntersection = subjectMode === "combined";
+
+  const canSubmit =
+    subjectMode === "combined"
+      ? Boolean(trimmedInput && selectedAppId)
+      : subjectMode === "user"
+        ? Boolean(trimmedInput)
+        : Boolean(selectedAppId);
 
   return (
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">資料權限測試</h2>
+            <h2 className="text-base font-semibold text-white">資料權限綜合測試</h2>
             <p className="mt-1 text-xs text-slate-400">
-              透過 SpiceDB <code className="text-slate-300">LookupResources</code> 一次盤點某個{" "}
-              <strong className="text-slate-200">使用者</strong> 或{" "}
-              <strong className="text-slate-200">APP</strong> 在所有{" "}
-              <code className="text-slate-300">Source &gt; Resource &gt; Document</code> 擁有哪些資料權限
+              模擬真實場景：計算 <strong className="text-slate-200">User 透過指定 APP</strong>{" "}
+              時的最終交集權限（<code className="text-slate-300">User ∩ APP</code>），也可單獨檢查 User 或 APP
             </p>
           </div>
 
           <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+            <button
+              type="button"
+              onClick={() => setSubjectMode("combined")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                subjectMode === "combined"
+                  ? "bg-emerald-600 text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              綜合測試 (User ∩ APP)
+            </button>
             <button
               type="button"
               onClick={() => setSubjectMode("user")}
@@ -348,7 +409,7 @@ export function DataPermissionTester({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              測試使用者 (User)
+              僅查 User
             </button>
             <button
               type="button"
@@ -359,14 +420,14 @@ export function DataPermissionTester({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              測試 APP
+              僅查 APP
             </button>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr_0.9fr_auto] sm:items-end">
-            {subjectMode === "user" ? (
+          <div className="grid gap-3 sm:grid-cols-[1.3fr_1fr_auto] sm:items-end">
+            {subjectMode !== "app" && (
               <div ref={comboboxRef} className="relative">
                 <label
                   htmlFor="data-tester-user"
@@ -465,13 +526,15 @@ export function DataPermissionTester({
                   </div>
                 )}
               </div>
-            ) : (
+            )}
+
+            {subjectMode !== "user" && (
               <div>
                 <label
                   htmlFor="data-tester-app"
                   className="block text-xs font-medium text-slate-300"
                 >
-                  目標 APP
+                  {subjectMode === "combined" ? "透過哪個 APP 存取" : "目標 APP"}
                 </label>
                 <select
                   id="data-tester-app"
@@ -493,6 +556,16 @@ export function DataPermissionTester({
               </div>
             )}
 
+            <button
+              type="submit"
+              disabled={querying || !canSubmit}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {querying ? "查詢中..." : "執行測試"}
+            </button>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="data-tester-source"
@@ -539,25 +612,30 @@ export function DataPermissionTester({
                 ))}
               </select>
             </div>
-
-            <button
-              type="submit"
-              disabled={querying || (subjectMode === "user" ? !trimmedInput : !selectedAppId)}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {querying ? "查詢中..." : "查詢資料權限"}
-            </button>
           </div>
 
-          <label className="inline-flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-300">
-            <input
-              type="checkbox"
-              checked={onlyAccessible}
-              onChange={(e) => setOnlyAccessible(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-indigo-500"
-            />
-            僅顯示有權限的資料資產（取消勾選可檢視全部資料階層）
-          </label>
+          <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-slate-300">
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={onlyAccessible}
+                onChange={(e) => setOnlyAccessible(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-indigo-500"
+              />
+              僅顯示最終有權限的資料資產
+            </label>
+            {isIntersection && (
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={showBlockedBreakdown}
+                  onChange={(e) => setShowBlockedBreakdown(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-amber-500"
+                />
+                顯示被交集排除的單方權限（User ✓/APP ✗ 或 User ✗/APP ✓）
+              </label>
+            )}
+          </div>
         </form>
 
         {error && (
@@ -567,16 +645,27 @@ export function DataPermissionTester({
         )}
       </section>
 
-      {activeInventory && (
+      {isIntersection && appOptions.length === 0 ? (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
+          請先至「APP 設定」建立至少一個 APP 並綁定資料權限。
+        </section>
+      ) : activeInventory ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
             <div className="space-y-1.5">
-              {subjectMode === "user" && userResult ? (
+              {subjectMode !== "app" && userResult ? (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-semibold text-white">
-                      {userResult.user.username} 的資料權限總覽
+                      {userResult.intersection_mode && userResult.app
+                        ? `${userResult.user.username} 透過 APP「${userResult.app.name}」的最終資料權限`
+                        : `${userResult.user.username} 的資料權限總覽`}
                     </h3>
+                    {userResult.intersection_mode && (
+                      <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/30">
+                        交集模式 (User ∩ APP)
+                      </span>
+                    )}
                     {userResult.user.is_external ? (
                       <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
                         外部使用者 (External)
@@ -593,7 +682,7 @@ export function DataPermissionTester({
                   <p className="text-xs text-slate-400">
                     {userResult.user.is_external ? (
                       <>
-                        SpiceDB Subject：
+                        User Subject：
                         <code className="text-slate-300">{userResult.user.spicedb_subject}</code>
                       </>
                     ) : (
@@ -602,6 +691,13 @@ export function DataPermissionTester({
                         {userResult.user.groups.length > 0
                           ? userResult.user.groups.map((g) => g.name).join("、")
                           : "無"}
+                      </>
+                    )}
+                    {userResult.app && (
+                      <>
+                        {" "}
+                        · APP Owner：
+                        <span className="text-slate-300">{userResult.app.owner_username}</span>
                       </>
                     )}
                   </p>
@@ -666,8 +762,9 @@ export function DataPermissionTester({
             ) : visibleSources.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
                 <p>
-                  此{subjectMode === "user" ? "使用者" : " APP "}
-                  在目前篩選條件下沒有任何資料權限。
+                  {isIntersection
+                    ? "此使用者與 APP 的交集結果沒有任何允許的資料權限。"
+                    : `此${subjectMode === "user" ? "使用者" : " APP "}在目前篩選條件下沒有任何資料權限。`}
                 </p>
                 {onlyAccessible && (
                   <button
@@ -675,7 +772,7 @@ export function DataPermissionTester({
                     onClick={() => setOnlyAccessible(false)}
                     className="mt-2 text-xs text-indigo-400 underline hover:text-indigo-300"
                   >
-                    顯示全部資料資產以檢視詳細結構
+                    顯示全部資料資產以檢視 User 與 APP 各自的權限落差
                   </button>
                 )}
               </div>
@@ -691,6 +788,8 @@ export function DataPermissionTester({
                     name={src.name}
                     allowedActions={src.allowed_actions}
                     actions={src.actions}
+                    intersectionMode={isIntersection}
+                    showBlockedBreakdown={showBlockedBreakdown}
                   />
 
                   {src.resources.length > 0 && (
@@ -703,6 +802,8 @@ export function DataPermissionTester({
                             name={res.name}
                             allowedActions={res.allowed_actions}
                             actions={res.actions}
+                            intersectionMode={isIntersection}
+                            showBlockedBreakdown={showBlockedBreakdown}
                           />
 
                           {res.documents.length > 0 && (
@@ -715,6 +816,8 @@ export function DataPermissionTester({
                                     name={doc.name}
                                     allowedActions={doc.allowed_actions}
                                     actions={doc.actions}
+                                    intersectionMode={isIntersection}
+                                    showBlockedBreakdown={showBlockedBreakdown}
                                   />
                                 </div>
                               ))}
@@ -729,7 +832,7 @@ export function DataPermissionTester({
             )}
           </div>
         </section>
-      )}
+      ) : null}
     </div>
   );
 }

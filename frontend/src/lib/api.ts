@@ -148,7 +148,10 @@ export interface DataActionDecision {
   id: string;
   name: string;
   allowed: boolean;
+  user_allowed?: boolean | null;
+  app_allowed?: boolean | null;
   sources: DataGrantSource[];
+  app_sources?: DataGrantSource[];
 }
 
 export interface UserDataPermissionsResponse {
@@ -159,6 +162,13 @@ export interface UserDataPermissionsResponse {
     spicedb_subject: string;
     groups: GroupSummary[];
   };
+  app: {
+    id: string;
+    name: string;
+    owner_id: string;
+    owner_username: string;
+  } | null;
+  intersection_mode: boolean;
   target: {
     target_type: DataTargetType;
     target_id: string;
@@ -209,6 +219,13 @@ export interface UserDataInventoryResponse {
     spicedb_subject: string;
     groups: GroupSummary[];
   };
+  app: {
+    id: string;
+    name: string;
+    owner_id: string;
+    owner_username: string;
+  } | null;
+  intersection_mode: boolean;
   engine: string;
   summary: {
     total_sources: number;
@@ -569,12 +586,16 @@ export function fetchUserDataPermissions(
   userQuery: string,
   targetType: DataTargetType,
   targetId: string,
+  appId?: string,
 ): Promise<UserDataPermissionsResponse> {
   const params = new URLSearchParams({
     user: userQuery,
     target_type: targetType,
     target_id: targetId,
   });
+  if (appId) {
+    params.set("app_id", appId);
+  }
   return requestJson<UserDataPermissionsResponse>(
     `/api/v1/pdp/data/permissions?${params.toString()}`,
     { method: "GET" },
@@ -585,9 +606,12 @@ export function fetchUserDataPermissions(
 export function fetchUserDataInventory(
   token: string,
   userQuery: string,
-  options?: { sourceId?: string; action?: string },
+  options?: { appId?: string; sourceId?: string; action?: string },
 ): Promise<UserDataInventoryResponse> {
   const params = new URLSearchParams({ user: userQuery });
+  if (options?.appId) {
+    params.set("app_id", options.appId);
+  }
   if (options?.sourceId) {
     params.set("source_id", options.sourceId);
   }
