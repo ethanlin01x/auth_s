@@ -1,0 +1,31 @@
+{
+  "realm": "pdp",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "pdp-console",
+      "name": "PDP Console (local dev)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "pdp-console-dev-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:5173/api/v1/auth/sso/callback"],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    }
+  ],
+  "users": [
+    {
+      "username": "sso_alice",
+      "email": "sso_alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "SSO",
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "sso_alice", "temporary": false }]
+    }
+  ]
+}

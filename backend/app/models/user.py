@@ -16,7 +16,12 @@ class User(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # NULL for SSO-only accounts that have never had a local password
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # "<issuer>|<sub>" of the linked OIDC identity, if any
+    sso_subject: Mapped[str | None] = mapped_column(
+        String(255), unique=True, index=True, nullable=True
+    )
     is_admin: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

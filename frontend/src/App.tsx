@@ -7,6 +7,7 @@ import { PermissionTester } from "@/components/PermissionTester";
 import { UserManagement } from "@/components/UserManagement";
 import {
   clearStoredToken,
+  consumeSsoRedirect,
   fetchCurrentUser,
   fetchHealth,
   getStoredToken,
@@ -15,6 +16,8 @@ import {
   type LoginResponse,
   type User,
 } from "@/lib/api";
+
+const initialSsoError = consumeSsoRedirect();
 
 type ActiveTab = "apps" | "data" | "groups" | "users" | "pdp-test";
 
@@ -113,7 +116,7 @@ export default function App() {
   }
 
   if (!token || !currentUser) {
-    return <LoginForm onSuccess={handleLoginSuccess} />;
+    return <LoginForm onSuccess={handleLoginSuccess} initialError={initialSsoError} />;
   }
 
   const effectiveTab: ActiveTab =

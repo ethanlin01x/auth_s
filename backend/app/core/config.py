@@ -21,7 +21,18 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 480
 
     default_admin_username: str = "admin"
-    default_admin_password: str = "admin123"
+    default_admin_password: str = "admin1234"
+
+    # SSO (OpenID Connect, Authorization Code + PKCE)
+    sso_enabled: bool = False
+    sso_provider_name: str = "SSO"
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_redirect_uri: str = "http://localhost:5173/api/v1/auth/sso/callback"
+    oidc_scopes: str = "openid email profile"
+    oidc_username_claim: str = "preferred_username"
+    frontend_url: str = "http://localhost:5173"
 
     spicedb_endpoint: str = "localhost:50051"
     spicedb_preshared_key: str = "dev_spicedb_secret_key_change_me"

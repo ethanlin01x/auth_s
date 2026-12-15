@@ -48,9 +48,16 @@ class UserResponse(BaseModel):
     is_admin: bool = False
     created_at: datetime
     groups: list[GroupSummary] = Field(default_factory=list)
+    sso_linked: bool = False
 
 
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class AuthProvidersResponse(BaseModel):
+    password: bool = True
+    sso: bool = False
+    sso_provider_name: str = "SSO"

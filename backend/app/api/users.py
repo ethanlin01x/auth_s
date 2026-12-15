@@ -31,6 +31,7 @@ def _to_user_response(user: User, include_groups: bool = True) -> UserResponse:
         is_admin=user.is_admin,
         created_at=user.created_at,
         groups=groups,
+        sso_linked=user.sso_subject is not None,
     )
 
 

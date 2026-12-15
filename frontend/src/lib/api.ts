@@ -22,7 +22,16 @@ export interface User {
   is_admin: boolean;
   created_at: string;
   groups: GroupSummary[];
+  sso_linked: boolean;
 }
+
+export interface AuthProviders {
+  password: boolean;
+  sso: boolean;
+  sso_provider_name: string;
+}
+
+export const SSO_LOGIN_PATH = "/api/v1/auth/sso/login";
 
 export interface GroupMember {
   id: string;
@@ -346,6 +355,24 @@ export function clearStoredToken(): void {
   window.localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
+/**
+ * Pick up the result of an SSO round trip from the URL fragment (#sso_token / #sso_error),
+ * store the token, and strip the fragment from the address bar. Returns the SSO error, if any.
+ */
+export function consumeSsoRedirect(): string | null {
+  const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const token = params.get("sso_token");
+  const error = params.get("sso_error");
+  if (!token && !error) {
+    return null;
+  }
+  if (token) {
+    setStoredToken(token);
+  }
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  return error;
+}
+
 async function requestJson<T>(
   path: string,
   options: RequestInit = {},
@@ -392,6 +419,10 @@ export function login(username: string, password: string): Promise<LoginResponse
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
+}
+
+export function fetchAuthProviders(): Promise<AuthProviders> {
+  return requestJson<AuthProviders>("/api/v1/auth/providers");
 }
 
 export function fetchCurrentUser(token: string): Promise<User> {

@@ -45,7 +45,7 @@ make dev-backend
 
 - API docs (Swagger): `http://localhost:8000/docs`
 - Health check: `http://localhost:8000/api/v1/health`
-- On first startup, if the `users` table is empty, a default account is created automatically (configurable in `backend/.env`): `admin` / `admin123`
+- On first startup, if the `users` table is empty, a default account is created automatically (configurable via `DEFAULT_ADMIN_USERNAME` / `DEFAULT_ADMIN_PASSWORD` in `backend/.env`): `admin` / `admin1234`
 
 ### 4. Start the frontend (hot reload)
 
@@ -57,10 +57,48 @@ make dev-frontend
 
 - Frontend dev server: `http://localhost:5173` (`/api` is proxied to `http://localhost:8000`)
 
+## Sign-in: Password and SSO
+
+Password login is always available. SSO uses OpenID Connect (Authorization Code + PKCE) and works
+with any compliant provider (Keycloak, Microsoft Entra ID, Okta, Google, ...). When enabled, the
+login page shows a "Sign in with ..." button next to the password form.
+
+- On an SSO user's first sign-in, a matching account is created automatically (non-admin).
+- If a local account with the same username already exists, it is linked to the SSO identity and
+  keeps its password, role and groups.
+- The username is taken from `OIDC_USERNAME_CLAIM` (default `preferred_username`), falling back to
+  `email`, then `sub`. Because of that linking rule, only point this at an identity provider you trust
+  to control usernames.
+
+Configure it in `backend/.env`:
+
+```bash
+SSO_ENABLED=true
+SSO_PROVIDER_NAME=Keycloak
+OIDC_ISSUER=http://localhost:8080/realms/pdp
+OIDC_CLIENT_ID=pdp-console
+OIDC_CLIENT_SECRET=pdp-console-dev-secret
+OIDC_REDIRECT_URI=http://localhost:5173/api/v1/auth/sso/callback
+FRONTEND_URL=http://localhost:5173
+```
+
+Register `OIDC_REDIRECT_URI` as an allowed redirect URI with your identity provider.
+
+### Local SSO testing with Keycloak
+
+```bash
+make sso-up
+```
+
+This starts Keycloak on `http://localhost:8080` with a `pdp` realm, a `pdp-console` client, and a
+test user `sso_alice` / `sso_alice`. The values above match it. Keycloak admin console:
+`admin` / `admin`.
+
 ## Common Commands
 
 - `make db-migrate`: run Alembic database migrations
 - `make schema-push`: push `spicedb/schema.zed` to SpiceDB
 - `make test`: run backend pytest
 - `make lint`: run Ruff, TypeScript typecheck, and ESLint
+- `make sso-up`: start the optional local Keycloak identity provider
 - `make down`: stop and remove Docker containers

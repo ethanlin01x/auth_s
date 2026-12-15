@@ -1,15 +1,40 @@
-import { type FormEvent, useState } from "react";
-import { ApiError, login, type LoginResponse } from "@/lib/api";
+import { type FormEvent, useEffect, useState } from "react";
+import {
+  ApiError,
+  fetchAuthProviders,
+  login,
+  SSO_LOGIN_PATH,
+  type AuthProviders,
+  type LoginResponse,
+} from "@/lib/api";
 
 interface LoginFormProps {
   onSuccess: (response: LoginResponse) => void;
+  initialError?: string | null;
 }
 
-export function LoginForm({ onSuccess }: LoginFormProps) {
+export function LoginForm({ onSuccess, initialError = null }: LoginFormProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+  const [providers, setProviders] = useState<AuthProviders | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchAuthProviders()
+      .then((data) => {
+        if (active) {
+          setProviders(data);
+        }
+      })
+      .catch(() => {
+        // Password login still works without the provider list
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -40,6 +65,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
           <h1 className="mt-1 text-2xl font-bold text-white">PDP Permission Management</h1>
           <p className="mt-1.5 text-sm text-slate-400">
             Sign in to the admin console with your username and password
+            {providers?.sso ? ` or ${providers.sso_provider_name}` : ""}
           </p>
         </div>
 
@@ -91,11 +117,20 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
           </button>
         </form>
 
-        {import.meta.env.DEV && (
-          <p className="mt-5 border-t border-slate-800 pt-4 text-xs text-slate-500">
-            Default dev account: <code className="text-slate-300">admin</code> /{" "}
-            <code className="text-slate-300">admin123</code>
-          </p>
+        {providers?.sso && (
+          <>
+            <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
+              <span className="h-px flex-1 bg-slate-800" />
+              or
+              <span className="h-px flex-1 bg-slate-800" />
+            </div>
+            <a
+              href={SSO_LOGIN_PATH}
+              className="block w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-2.5 text-center text-sm font-semibold text-slate-100 transition hover:border-indigo-500 hover:bg-slate-900"
+            >
+              Sign in with {providers.sso_provider_name}
+            </a>
+          </>
         )}
       </div>
     </main>

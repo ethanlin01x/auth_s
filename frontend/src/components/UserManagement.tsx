@@ -358,6 +358,11 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                               Standard user
                             </span>
                           )}
+                          {user.sso_linked && (
+                            <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/30">
+                              SSO
+                            </span>
+                          )}
                           {isSelf && (
                             <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30">
                               You

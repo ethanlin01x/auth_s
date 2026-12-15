@@ -1,10 +1,13 @@
-.PHONY: up down logs ps schema-push db-migrate dev-backend dev-frontend test lint
+.PHONY: up sso-up down logs ps schema-push db-migrate dev-backend dev-frontend test lint
 
 up:
 	docker compose up -d
 
+sso-up:
+	docker compose --profile sso up -d keycloak
+
 down:
-	docker compose down
+	docker compose --profile sso down
 
 logs:
 	docker compose logs -f
