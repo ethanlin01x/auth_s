@@ -44,6 +44,7 @@ def _serialize_user(user: User) -> UserResponse:
         created_at=user.created_at,
         groups=[GroupSummary(id=group.id, name=group.name) for group in user.groups],
         sso_linked=user.sso_subject is not None,
+        has_password=user.password_hash is not None,
     )
 
 

@@ -41,6 +41,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newIsAdmin, setNewIsAdmin] = useState(false);
+  const [newSsoOnly, setNewSsoOnly] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -79,13 +80,21 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
     setCreating(true);
 
     try {
-      const created = await createUser(token, newUsername.trim(), newPassword, newIsAdmin);
+      const created = await createUser(
+        token,
+        newUsername.trim(),
+        newSsoOnly ? null : newPassword,
+        newIsAdmin,
+      );
       setUsers((prev) => [...prev, created]);
       setNewUsername("");
       setNewPassword("");
       setNewIsAdmin(false);
+      setNewSsoOnly(false);
       setNotice(
-        `Added ${created.is_admin ? "system administrator (Admin)" : "user"} "${created.username}"`,
+        `Added ${created.is_admin ? "system administrator (Admin)" : "user"} "${created.username}"${
+          created.has_password ? "" : " (SSO only; linked on their first SSO sign-in)"
+        }`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -245,13 +254,14 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
             <input
               id="new-password"
               type="password"
-              required
-              minLength={4}
+              required={!newSsoOnly}
+              disabled={newSsoOnly}
               maxLength={128}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Enter password"
-              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              minLength={newSsoOnly ? undefined : 4}
+              placeholder={newSsoOnly ? "Not needed for SSO-only accounts" : "Enter password"}
+              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
             />
           </div>
 
@@ -262,6 +272,22 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
           >
             {creating ? "Adding..." : "Add user"}
           </button>
+
+          <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-3">
+            <input
+              type="checkbox"
+              checked={newSsoOnly}
+              onChange={(e) => {
+                setNewSsoOnly(e.target.checked);
+                setNewPassword("");
+              }}
+              className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>
+              SSO only (no password): the account is linked by username the first time this user
+              signs in with SSO
+            </span>
+          </label>
 
           <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-3">
             <input
@@ -358,10 +384,16 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                               Standard user
                             </span>
                           )}
-                          {user.sso_linked && (
+                          {user.sso_linked ? (
                             <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/30">
                               SSO
                             </span>
+                          ) : (
+                            !user.has_password && (
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-sky-300/80 ring-1 ring-sky-500/20">
+                                SSO only · awaiting first sign-in
+                              </span>
+                            )
                           )}
                           {isSelf && (
                             <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30">

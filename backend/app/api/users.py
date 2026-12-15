@@ -32,6 +32,7 @@ def _to_user_response(user: User, include_groups: bool = True) -> UserResponse:
         created_at=user.created_at,
         groups=groups,
         sso_linked=user.sso_subject is not None,
+        has_password=user.password_hash is not None,
     )
 
 
@@ -69,7 +70,7 @@ async def create_user(
 
     user = User(
         username=payload.username,
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(payload.password) if payload.password else None,
         is_admin=payload.is_admin,
     )
     db.add(user)

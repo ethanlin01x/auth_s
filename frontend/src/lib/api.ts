@@ -23,6 +23,7 @@ export interface User {
   created_at: string;
   groups: GroupSummary[];
   sso_linked: boolean;
+  has_password: boolean;
 }
 
 export interface AuthProviders {
@@ -435,10 +436,11 @@ export function listUsers(token: string, query?: string): Promise<User[]> {
   return requestJson<User[]>(path, { method: "GET" }, token);
 }
 
+/** Pass `password: null` to create an SSO-only account claimed on the user's first SSO sign-in. */
 export function createUser(
   token: string,
   username: string,
-  password: string,
+  password: string | null,
   isAdmin = false,
 ): Promise<User> {
   return requestJson<User>(

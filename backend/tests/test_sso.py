@@ -218,3 +218,42 @@ async def test_sso_rejects_bad_state_and_nonce(client: AsyncClient, idp: FakeIdP
     admin_h = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
     users = (await client.get("/api/v1/users", headers=admin_h)).json()
     assert [u["username"] for u in users] == [get_settings().default_admin_username]
+
+
+async def test_passwordless_user_is_claimed_by_first_sso_login(
+    client: AsyncClient, idp: FakeIdP
+) -> None:
+    settings = get_settings()
+    admin_login = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    admin_h = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    # Admin pre-provisions an SSO-only account (no password)
+    carol = await client.post("/api/v1/users", json={"username": "carol"}, headers=admin_h)
+    assert carol.status_code == 201
+    carol = carol.json()
+    assert carol["has_password"] is False and carol["sso_linked"] is False
+
+    # Too-short passwords are still rejected when one is given
+    short = await client.post(
+        "/api/v1/users", json={"username": "dave", "password": "abc"}, headers=admin_h
+    )
+    assert short.status_code == 422
+
+    # No password means password login is impossible
+    assert (
+        await client.post("/api/v1/auth/login", json={"username": "carol", "password": "x"})
+    ).status_code == 401
+
+    # First SSO login lands on the pre-provisioned account
+    idp.claims = {"sub": "idp-carol", "preferred_username": "carol"}
+    fragment = await _sso_round_trip(client)
+    token = unquote(fragment.removeprefix("sso_token="))
+    me = (await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})).json()
+    assert me["id"] == carol["id"]
+    assert me["sso_linked"] is True and me["has_password"] is False

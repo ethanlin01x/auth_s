@@ -24,7 +24,8 @@ class LoginRequest(BaseModel):
 
 class UserCreateRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=4, max_length=128)
+    # Omit for an SSO-only account: it is linked by username on the user's first SSO sign-in
+    password: str | None = Field(default=None, min_length=4, max_length=128)
     is_admin: bool = False
 
     @field_validator("username")
@@ -49,6 +50,7 @@ class UserResponse(BaseModel):
     created_at: datetime
     groups: list[GroupSummary] = Field(default_factory=list)
     sso_linked: bool = False
+    has_password: bool = True
 
 
 class TokenResponse(BaseModel):
