@@ -1,0 +1,64 @@
+{{- if .Values.spicedb.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pdp.fullname" . }}-spicedb
+  labels:
+    {{- include "pdp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: spicedb
+spec:
+  replicas: {{ .Values.spicedb.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "pdp.selectorLabels" (dict "root" . "component" "spicedb") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pdp.selectorLabels" (dict "root" . "component" "spicedb") | nindent 8 }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: spicedb
+          image: {{ include "pdp.image" (dict "root" . "image" .Values.spicedb.image) }}
+          imagePullPolicy: {{ .Values.spicedb.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            {{- include "pdp.spicedbEnv" . | nindent 12 }}
+            - name: SPICEDB_HTTP_ENABLED
+              value: "true"
+            - name: SPICEDB_LOG_LEVEL
+              value: info
+          ports:
+            - { name: grpc, containerPort: 50051 }
+            - { name: http, containerPort: 8443 }
+            - { name: metrics, containerPort: 9090 }
+          readinessProbe:
+            exec:
+              command: ["grpc_health_probe", "-addr=localhost:50051"]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["grpc_health_probe", "-addr=localhost:50051"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.spicedb.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pdp.fullname" . }}-spicedb
+  labels:
+    {{- include "pdp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: spicedb
+spec:
+  selector:
+    {{- include "pdp.selectorLabels" (dict "root" . "component" "spicedb") | nindent 4 }}
+  ports:
+    - { name: grpc, port: 50051, targetPort: grpc }
+    - { name: http, port: 8443, targetPort: http }
+    - { name: metrics, port: 9090, targetPort: metrics }
+{{- end }}

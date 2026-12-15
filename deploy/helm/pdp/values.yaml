@@ -1,0 +1,96 @@
+# -- Public URL users open in the browser (scheme + host, no trailing slash).
+# Used for the SSO redirect URI, the post-login redirect and CORS.
+publicUrl: https://pdp.example.com
+
+imagePullSecrets: []
+
+backend:
+  image:
+    repository: pdp-backend
+    tag: ""            # defaults to .Chart.AppVersion
+    pullPolicy: IfNotPresent
+  replicaCount: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  # Extra non-secret environment variables for the backend
+  extraEnv: {}
+
+frontend:
+  image:
+    repository: pdp-frontend
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 2
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+config:
+  appEnv: production
+  debug: false
+  jwtExpireMinutes: 480
+  sso:
+    enabled: false
+    providerName: SSO
+    # OIDC issuer URL, e.g. https://keycloak.example.com/realms/pdp
+    issuer: ""
+    clientId: ""
+    scopes: openid email profile
+    usernameClaim: preferred_username
+
+spicedb:
+  # Deploy SpiceDB with this chart, backed by PostgreSQL (datastore URI comes from the Secret).
+  # Set to false to use an existing SpiceDB via `endpoint`.
+  enabled: true
+  image:
+    repository: authzed/spicedb
+    tag: v1.42.0
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  # Only used when enabled=false, e.g. spicedb.example.com:50051
+  endpoint: ""
+  # Plaintext gRPC between backend and SpiceDB (in-cluster). Set false for a TLS endpoint.
+  insecure: true
+
+# Kubernetes Secret holding all sensitive settings (see README.md for the key list).
+# Typically synced from Vault by External Secrets Operator or Vault Secrets Operator.
+secrets:
+  name: pdp-secrets
+
+# Render an External Secrets Operator ExternalSecret that syncs `secrets.name` from Vault
+externalSecret:
+  enabled: false
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  # Vault KV path (relative to the SecretStore's mount) holding the keys listed in README.md
+  vaultPath: pdp
+
+migrations:
+  # Run Alembic / SpiceDB datastore migrations and push the SpiceDB schema as Helm hooks
+  enabled: true
+  backoffLimit: 6
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  host: pdp.example.com
+  tls:
+    enabled: false
+    secretName: pdp-tls
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]

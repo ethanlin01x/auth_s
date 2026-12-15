@@ -1,0 +1,49 @@
+{{- if .Values.migrations.enabled }}
+{{- $backendImage := include "pdp.image" (dict "root" . "image" .Values.backend.image) }}
+{{- if .Values.spicedb.enabled }}
+# 1) SpiceDB datastore schema in PostgreSQL
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "pdp.fullname" . }}-spicedb-migrate
+  labels:
+    {{- include "pdp.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  {{- $spicedbEnv := include "pdp.spicedbEnv" . | fromYamlArray }}
+  {{- include "pdp.hookJobSpec" (dict "root" . "name" "spicedb-migrate" "image" (include "pdp.image" (dict "root" . "image" .Values.spicedb.image)) "args" (list "datastore" "migrate" "head") "env" $spicedbEnv) | nindent 2 }}
+---
+{{- end }}
+# 2) Application database (Alembic)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "pdp.fullname" . }}-db-migrate
+  labels:
+    {{- include "pdp.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  {{- $dbEnv := list (dict "name" "DATABASE_URL" "valueFrom" (dict "secretKeyRef" (dict "name" .Values.secrets.name "key" "DATABASE_URL"))) }}
+  {{- include "pdp.hookJobSpec" (dict "root" . "name" "db-migrate" "image" $backendImage "args" (list "alembic" "upgrade" "head") "env" $dbEnv) | nindent 2 }}
+---
+# 3) SpiceDB schema push, after SpiceDB is running (retries until it is reachable)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "pdp.fullname" . }}-schema-push
+  labels:
+    {{- include "pdp.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  {{- $pushEnv := list (dict "name" "SPICEDB_ENDPOINT" "value" (include "pdp.spicedbEndpoint" .)) (dict "name" "SPICEDB_INSECURE" "value" (toString .Values.spicedb.insecure)) (dict "name" "SPICEDB_PRESHARED_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .Values.secrets.name "key" "SPICEDB_PRESHARED_KEY"))) }}
+  {{- include "pdp.hookJobSpec" (dict "root" . "name" "schema-push" "image" $backendImage "args" (list "python" "-m" "scripts.push_schema") "env" $pushEnv) | nindent 2 }}
+{{- end }}

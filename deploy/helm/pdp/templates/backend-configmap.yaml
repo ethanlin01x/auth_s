@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pdp.fullname" . }}-backend
+  labels:
+    {{- include "pdp.labels" . | nindent 4 }}
+data:
+  APP_ENV: {{ .Values.config.appEnv | quote }}
+  DEBUG: {{ .Values.config.debug | quote }}
+  JWT_EXPIRE_MINUTES: {{ .Values.config.jwtExpireMinutes | quote }}
+  SPICEDB_ENDPOINT: {{ include "pdp.spicedbEndpoint" . | quote }}
+  SPICEDB_INSECURE: {{ .Values.spicedb.insecure | quote }}
+  CORS_ORIGINS: {{ list .Values.publicUrl | toJson | quote }}
+  FRONTEND_URL: {{ .Values.publicUrl | quote }}
+  SSO_ENABLED: {{ .Values.config.sso.enabled | quote }}
+  SSO_PROVIDER_NAME: {{ .Values.config.sso.providerName | quote }}
+  OIDC_ISSUER: {{ .Values.config.sso.issuer | quote }}
+  OIDC_CLIENT_ID: {{ .Values.config.sso.clientId | quote }}
+  OIDC_REDIRECT_URI: {{ printf "%s/api/v1/auth/sso/callback" .Values.publicUrl | quote }}
+  OIDC_SCOPES: {{ .Values.config.sso.scopes | quote }}
+  OIDC_USERNAME_CLAIM: {{ .Values.config.sso.usernameClaim | quote }}
+  {{- range $key, $value := .Values.backend.extraEnv }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

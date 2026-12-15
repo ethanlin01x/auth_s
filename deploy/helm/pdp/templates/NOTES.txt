@@ -1,0 +1,11 @@
+PDP is deployed as release {{ .Release.Name }}.
+
+Console: {{ .Values.publicUrl }}
+{{- if .Values.config.sso.enabled }}
+SSO redirect URI to register with your identity provider:
+  {{ .Values.publicUrl }}/api/v1/auth/sso/callback
+{{- end }}
+
+All sensitive settings are read from the Secret "{{ .Values.secrets.name }}"
+{{- if .Values.externalSecret.enabled }} (synced from Vault path "{{ .Values.externalSecret.vaultPath }}"){{ end }}.
+See the chart README for the required keys.

@@ -21,21 +21,65 @@ from authzed.api.v1 import (
     WriteRelationshipsRequest,
     WriteSchemaRequest,
 )
-from grpcutil import bearer_token_credentials, insecure_bearer_token_credentials
+from grpcutil import bearer_token_credentials
 
 from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
 
+class _BearerTokenMixin:
+    """Attach the preshared key to every call on a plaintext channel."""
+
+    def __init__(self, token: str) -> None:
+        self._auth = ("authorization", f"Bearer {token}")
+
+    def _with_auth(self, details: grpc.aio.ClientCallDetails) -> grpc.aio.ClientCallDetails:
+        metadata = grpc.aio.Metadata(*(tuple(details.metadata or ())), self._auth)
+        return grpc.aio.ClientCallDetails(
+            details.method,
+            details.timeout,
+            metadata,
+            details.credentials,
+            details.wait_for_ready,
+        )
+
+
+# grpc.aio files each interceptor under a single call type, so unary and streaming calls
+# need separate interceptor objects.
+class _UnaryUnaryBearerInterceptor(_BearerTokenMixin, grpc.aio.UnaryUnaryClientInterceptor):
+    async def intercept_unary_unary(self, continuation, client_call_details, request):  # type: ignore[no-untyped-def]
+        return await continuation(self._with_auth(client_call_details), request)
+
+
+class _UnaryStreamBearerInterceptor(_BearerTokenMixin, grpc.aio.UnaryStreamClientInterceptor):
+    async def intercept_unary_stream(self, continuation, client_call_details, request):  # type: ignore[no-untyped-def]
+        return await continuation(self._with_auth(client_call_details), request)
+
+
+class _InsecureAsyncClient(AsyncClient):
+    """Plaintext async client usable for any host (e.g. an in-cluster SpiceDB Service).
+
+    grpcutil's insecure credentials rely on gRPC local credentials, which only accept
+    loopback addresses.
+    """
+
+    def __init__(self, target: str, token: str) -> None:
+        channel = grpc.aio.insecure_channel(
+            target,
+            interceptors=[
+                _UnaryUnaryBearerInterceptor(token),
+                _UnaryStreamBearerInterceptor(token),
+            ],
+        )
+        self.init_stubs(channel)
+
+
 def create_spicedb_client(settings: Settings | None = None) -> AsyncClient:
     cfg = settings or get_settings()
-    credentials = (
-        insecure_bearer_token_credentials(cfg.spicedb_preshared_key)
-        if cfg.spicedb_insecure
-        else bearer_token_credentials(cfg.spicedb_preshared_key)
-    )
-    return AsyncClient(cfg.spicedb_endpoint, credentials)
+    if cfg.spicedb_insecure:
+        return _InsecureAsyncClient(cfg.spicedb_endpoint, cfg.spicedb_preshared_key)
+    return AsyncClient(cfg.spicedb_endpoint, bearer_token_credentials(cfg.spicedb_preshared_key))
 
 
 async def check_spicedb_health(client: AsyncClient) -> tuple[bool, str]:
