@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.core.security import hash_password
 from app.db.session import get_db
+from app.models.app import App
 from app.models.user import User
 from app.schemas.auth import UserCreateRequest, UserResponse
 from app.spicedb.client import delete_subject_relationships
@@ -74,6 +75,13 @@ async def delete_user(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="找不到該使用者",
+        )
+
+    owned_app = await db.scalar(select(App).where(App.owner_id == user_id).limit(1))
+    if owned_app is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"該使用者仍為 APP「{owned_app.name}」的 Owner，請先移除相關 APP",
         )
 
     await db.delete(user)

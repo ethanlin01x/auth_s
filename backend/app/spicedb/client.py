@@ -4,9 +4,14 @@ import grpc
 from authzed.api.v1 import (
     AsyncClient,
     DeleteRelationshipsRequest,
+    ObjectReference,
     ReadSchemaRequest,
+    Relationship,
     RelationshipFilter,
+    RelationshipUpdate,
     SubjectFilter,
+    SubjectReference,
+    WriteRelationshipsRequest,
     WriteSchemaRequest,
 )
 from grpcutil import bearer_token_credentials, insecure_bearer_token_credentials
@@ -42,6 +47,78 @@ async def check_spicedb_health(client: AsyncClient) -> tuple[bool, str]:
 
 async def write_spicedb_schema(client: AsyncClient, schema_text: str) -> None:
     await client.WriteSchema(WriteSchemaRequest(schema=schema_text))
+
+
+async def touch_relationship(
+    client: AsyncClient | None,
+    resource_type: str,
+    resource_id: str,
+    relation: str,
+    subject_type: str,
+    subject_id: str,
+) -> None:
+    """Idempotently upsert a SpiceDB relationship tuple (best-effort)."""
+    if client is None:
+        return
+    try:
+        await client.WriteRelationships(
+            WriteRelationshipsRequest(
+                updates=[
+                    RelationshipUpdate(
+                        operation=RelationshipUpdate.Operation.OPERATION_TOUCH,
+                        relationship=Relationship(
+                            resource=ObjectReference(
+                                object_type=resource_type,
+                                object_id=resource_id,
+                            ),
+                            relation=relation,
+                            subject=SubjectReference(
+                                object=ObjectReference(
+                                    object_type=subject_type,
+                                    object_id=subject_id,
+                                )
+                            ),
+                        ),
+                    )
+                ]
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to write SpiceDB relationship %s:%s#%s@%s:%s: %s",
+            resource_type,
+            resource_id,
+            relation,
+            subject_type,
+            subject_id,
+            exc,
+        )
+
+
+async def delete_resource_relationships(
+    client: AsyncClient | None,
+    resource_type: str,
+    resource_id: str,
+) -> None:
+    """Best-effort cleanup of SpiceDB relationships for a deleted resource."""
+    if client is None:
+        return
+    try:
+        await client.DeleteRelationships(
+            DeleteRelationshipsRequest(
+                relationship_filter=RelationshipFilter(
+                    resource_type=resource_type,
+                    optional_resource_id=resource_id,
+                )
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to clean up SpiceDB relationships for %s:%s: %s",
+            resource_type,
+            resource_id,
+            exc,
+        )
 
 
 async def delete_subject_relationships(

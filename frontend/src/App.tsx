@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { AppManagement } from "@/components/AppManagement";
 import { LoginForm } from "@/components/LoginForm";
 import { UserManagement } from "@/components/UserManagement";
 import {
@@ -11,6 +12,8 @@ import {
   type LoginResponse,
   type User,
 } from "@/lib/api";
+
+type ActiveTab = "apps" | "users";
 
 function ServicePill({ label, ok }: { label: string; ok: boolean }) {
   return (
@@ -32,6 +35,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getStoredToken()));
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("apps");
 
   const handleLogout = useCallback(() => {
     clearStoredToken();
@@ -139,14 +143,47 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        <nav className="mx-auto flex max-w-5xl gap-1 px-6">
+          <button
+            type="button"
+            onClick={() => setActiveTab("apps")}
+            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              activeTab === "apps"
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            APP 設定
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("users")}
+            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              activeTab === "users"
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            使用者管理
+          </button>
+        </nav>
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-8">
-        <UserManagement
-          token={token}
-          currentUser={currentUser}
-          onUnauthorized={handleLogout}
-        />
+        {activeTab === "apps" ? (
+          <AppManagement
+            token={token}
+            currentUser={currentUser}
+            onUnauthorized={handleLogout}
+          />
+        ) : (
+          <UserManagement
+            token={token}
+            currentUser={currentUser}
+            onUnauthorized={handleLogout}
+          />
+        )}
       </main>
     </div>
   );

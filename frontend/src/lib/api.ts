@@ -17,6 +17,14 @@ export interface User {
   created_at: string;
 }
 
+export interface AppItem {
+  id: string;
+  name: string;
+  owner_id: string;
+  owner_username: string;
+  created_at: string;
+}
+
 export interface LoginResponse {
   access_token: string;
   token_type: string;
@@ -114,4 +122,23 @@ export function createUser(token: string, username: string, password: string): P
 
 export function deleteUser(token: string, userId: string): Promise<void> {
   return requestJson<void>(`/api/v1/users/${userId}`, { method: "DELETE" }, token);
+}
+
+export function listApps(token: string): Promise<AppItem[]> {
+  return requestJson<AppItem[]>("/api/v1/apps", { method: "GET" }, token);
+}
+
+export function createApp(token: string, name: string, ownerId: string): Promise<AppItem> {
+  return requestJson<AppItem>(
+    "/api/v1/apps",
+    {
+      method: "POST",
+      body: JSON.stringify({ name, owner_id: ownerId }),
+    },
+    token,
+  );
+}
+
+export function deleteApp(token: string, appId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/apps/${appId}`, { method: "DELETE" }, token);
 }

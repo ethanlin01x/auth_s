@@ -1,23 +1,11 @@
-// Starter SpiceDB ReBAC schema for the permission system.
-// Update this file as your domain evolves, then run `make schema-push`.
+// SpiceDB ReBAC schema for the centralized Data Platform PDP system.
+// Update this file as the authorization model evolves, then run `make schema-push`.
 
 definition user {}
 
-definition organization {
-    relation admin: user
-    relation member: user
-
-    permission manage = admin
-    permission view = admin + member
-}
-
-definition resource {
-    relation organization: organization
+definition app {
     relation owner: user
-    relation editor: user
-    relation viewer: user
 
-    permission delete = owner + organization->manage
-    permission edit = owner + editor + organization->manage
-    permission view = owner + editor + viewer + organization->view
+    permission manage = owner
+    permission view = owner
 }
