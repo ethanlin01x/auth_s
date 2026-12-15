@@ -154,14 +154,17 @@ export interface DataActionDecision {
   app_sources?: DataGrantSource[];
 }
 
+export type EvaluationMode = "user_only" | "app_only" | "intersection";
+
 export interface UserDataPermissionsResponse {
+  mode: EvaluationMode;
   user: {
     id: string | null;
     username: string;
     is_external: boolean;
     spicedb_subject: string;
     groups: GroupSummary[];
-  };
+  } | null;
   app: {
     id: string;
     name: string;
@@ -212,13 +215,14 @@ export interface UserDataSourcePermissions {
 }
 
 export interface UserDataInventoryResponse {
+  mode: EvaluationMode;
   user: {
     id: string | null;
     username: string;
     is_external: boolean;
     spicedb_subject: string;
     groups: GroupSummary[];
-  };
+  } | null;
   app: {
     id: string;
     name: string;
@@ -583,16 +587,18 @@ export function listAppDataGrants(token: string, appId: string): Promise<DataGra
 
 export function fetchUserDataPermissions(
   token: string,
-  userQuery: string,
+  userQuery: string | undefined,
   targetType: DataTargetType,
   targetId: string,
   appId?: string,
 ): Promise<UserDataPermissionsResponse> {
   const params = new URLSearchParams({
-    user: userQuery,
     target_type: targetType,
     target_id: targetId,
   });
+  if (userQuery?.trim()) {
+    params.set("user", userQuery.trim());
+  }
   if (appId) {
     params.set("app_id", appId);
   }
@@ -605,10 +611,13 @@ export function fetchUserDataPermissions(
 
 export function fetchUserDataInventory(
   token: string,
-  userQuery: string,
+  userQuery: string | undefined,
   options?: { appId?: string; sourceId?: string; action?: string },
 ): Promise<UserDataInventoryResponse> {
-  const params = new URLSearchParams({ user: userQuery });
+  const params = new URLSearchParams();
+  if (userQuery?.trim()) {
+    params.set("user", userQuery.trim());
+  }
   if (options?.appId) {
     params.set("app_id", options.appId);
   }

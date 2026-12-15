@@ -680,6 +680,62 @@ async def test_user_and_app_intersection_permissions(client: AsyncClient) -> Non
         )
     ).json()
     assert inv["intersection_mode"] is True
+    assert inv["mode"] == "intersection"
     assert inv["app"]["name"] == "bi-portal"
     doc_node = inv["sources"][0]["resources"][0]["documents"][0]
     assert doc_node["allowed_actions"] == ["select"]
+
+    # 4. Omitting user switches all unified endpoints into `app_only` mode
+    app_only_perms = (
+        await client.get(
+            "/api/v1/pdp/data/permissions",
+            params={
+                "app": "bi-portal",
+                "target_type": "document",
+                "target_id": doc["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+    assert app_only_perms["mode"] == "app_only"
+    assert app_only_perms["user"] is None
+    assert app_only_perms["app"]["name"] == "bi-portal"
+    assert sorted(app_only_perms["allowed_actions"]) == ["insert", "select"]
+
+    app_only_check = (
+        await client.post(
+            "/api/v1/pdp/data/check",
+            json={
+                "app": "bi-portal",
+                "target_type": "document",
+                "target_id": doc["id"],
+                "action": "insert",
+            },
+            headers=headers,
+        )
+    ).json()
+    assert app_only_check["mode"] == "app_only"
+    assert app_only_check["user"] is None
+    assert app_only_check["user_allowed"] is None
+    assert app_only_check["app_allowed"] is True
+    assert app_only_check["allowed"] is True
+
+    app_only_inv = (
+        await client.get(
+            "/api/v1/pdp/data/user-permissions",
+            params={"app_id": bi_app["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert app_only_inv["mode"] == "app_only"
+    assert app_only_inv["user"] is None
+    app_doc_actions = app_only_inv["sources"][0]["resources"][0]["documents"][0]["allowed_actions"]
+    assert sorted(app_doc_actions) == ["insert", "select"]
+
+    # 5. Providing neither user nor app fails with 422
+    neither = await client.get(
+        "/api/v1/pdp/data/permissions",
+        params={"target_type": "document", "target_id": doc["id"]},
+        headers=headers,
+    )
+    assert neither.status_code == 422

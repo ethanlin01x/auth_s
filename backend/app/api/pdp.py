@@ -26,6 +26,7 @@ from app.schemas.pdp import (
     DataPermissionCheckRequest,
     DataPermissionCheckResponse,
     DataTargetSummary,
+    EvaluationMode,
     PdpAppSummary,
     PdpUserSummary,
     PermissionCheckRequest,
@@ -79,7 +80,7 @@ async def _resolve_subject(
     cleaned = (user_identifier or "").strip()
     if not cleaned:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="請提供使用者名稱、User ID 或外部 User 識別碼",
         )
 
@@ -258,15 +259,29 @@ async def _evaluate_user_data_permissions(
     app_id: UUID | None = None,
     app_identifier: str | None = None,
 ) -> UserDataPermissionsResponse:
-    internal_user, display_name, spicedb_subject_id = await _resolve_subject(
-        user_id=user_id,
-        user_identifier=user_identifier,
-        db=db,
-    )
+    has_user = user_id is not None or bool((user_identifier or "").strip())
+    has_app = app_id is not None or bool((app_identifier or "").strip())
+    if not has_user and not has_app:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="必須至少提供 user / user_id 或 app / app_id",
+        )
+
+    internal_user: User | None = None
+    display_name = ""
+    spicedb_subject_id: str | None = None
+    if has_user:
+        internal_user, display_name, spicedb_subject_id = await _resolve_subject(
+            user_id=user_id,
+            user_identifier=user_identifier,
+            db=db,
+        )
+
     app_obj = (
-        await _resolve_app(app_id=app_id, app_identifier=app_identifier, db=db)
-        if (app_id is not None or (app_identifier is not None and app_identifier.strip()))
-        else None
+        await _resolve_app(app_id=app_id, app_identifier=app_identifier, db=db) if has_app else None
+    )
+    mode: EvaluationMode = (
+        "intersection" if (has_user and has_app) else ("app_only" if has_app else "user_only")
     )
     source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
 
@@ -309,14 +324,16 @@ async def _evaluate_user_data_permissions(
         for action in source.actions
     }
     spicedb = getattr(request.app.state, "spicedb", None)
-    user_spicedb_decisions = await check_bulk_resource_permissions(
-        spicedb,
-        resource_type="data_permission",
-        resource_ids=list(slot_map.values()),
-        permission="allowed",
-        user_id=spicedb_subject_id,
-        subject_type="user",
-    )
+    user_spicedb_decisions: dict[str, bool] | None = None
+    if spicedb_subject_id is not None:
+        user_spicedb_decisions = await check_bulk_resource_permissions(
+            spicedb,
+            resource_type="data_permission",
+            resource_ids=list(slot_map.values()),
+            permission="allowed",
+            user_id=spicedb_subject_id,
+            subject_type="user",
+        )
     app_spicedb_decisions: dict[str, bool] | None = None
     if app_obj is not None:
         app_spicedb_decisions = await check_bulk_resource_permissions(
@@ -327,24 +344,28 @@ async def _evaluate_user_data_permissions(
             user_id=str(app_obj.id),
             subject_type="app",
         )
-    engine = "spicedb" if user_spicedb_decisions is not None else "db_fallback"
+    engine = "spicedb" if spicedb is not None else "db_fallback"
 
     decisions: list[DataActionDecision] = []
     allowed_actions: list[str] = []
 
     for action in source.actions:
         action_grants = grants_by_action.get(action.id, [])
-        matching_user_sources = _matching_grant_sources(
-            action_grants,
-            target_names,
-            internal_user_id_str,
-            display_name,
-            user_group_map,
-        )
-        if user_spicedb_decisions is not None:
-            user_allowed = user_spicedb_decisions.get(slot_map[action.id], False)
-        else:
-            user_allowed = len(matching_user_sources) > 0
+
+        user_allowed: bool | None = None
+        matching_user_sources: list[DataGrantSource] = []
+        if has_user:
+            matching_user_sources = _matching_grant_sources(
+                action_grants,
+                target_names,
+                internal_user_id_str,
+                display_name,
+                user_group_map,
+            )
+            if user_spicedb_decisions is not None:
+                user_allowed = user_spicedb_decisions.get(slot_map[action.id], False)
+            else:
+                user_allowed = len(matching_user_sources) > 0
 
         app_allowed: bool | None = None
         matching_app_sources: list[DataGrantSource] = []
@@ -359,9 +380,13 @@ async def _evaluate_user_data_permissions(
                 app_allowed = app_spicedb_decisions.get(slot_map[action.id], False)
             else:
                 app_allowed = len(matching_app_sources) > 0
-            effective_allowed = user_allowed and app_allowed
+
+        if mode == "intersection":
+            effective_allowed = bool(user_allowed) and bool(app_allowed)
+        elif mode == "app_only":
+            effective_allowed = bool(app_allowed)
         else:
-            effective_allowed = user_allowed
+            effective_allowed = bool(user_allowed)
 
         if effective_allowed:
             allowed_actions.append(action.name)
@@ -378,6 +403,17 @@ async def _evaluate_user_data_permissions(
             )
         )
 
+    user_summary = (
+        PdpUserSummary(
+            id=internal_user.id if internal_user is not None else None,
+            username=display_name,
+            is_external=internal_user is None,
+            spicedb_subject=f"user:{spicedb_subject_id}",
+            groups=[GroupSummary(id=g.id, name=g.name) for g in user_groups],
+        )
+        if has_user and spicedb_subject_id is not None
+        else None
+    )
     app_summary = (
         PdpAppSummary(
             id=app_obj.id,
@@ -390,15 +426,10 @@ async def _evaluate_user_data_permissions(
     )
 
     return UserDataPermissionsResponse(
-        user=PdpUserSummary(
-            id=internal_user.id if internal_user is not None else None,
-            username=display_name,
-            is_external=internal_user is None,
-            spicedb_subject=f"user:{spicedb_subject_id}",
-            groups=[GroupSummary(id=g.id, name=g.name) for g in user_groups],
-        ),
+        mode=mode,
+        user=user_summary,
         app=app_summary,
-        intersection_mode=app_obj is not None,
+        intersection_mode=mode == "intersection",
         target=DataTargetSummary(
             target_type=target_type,
             target_id=target_id,
@@ -460,9 +491,10 @@ async def check_data_permission(
     matched = next((a for a in evaluation.actions if a.name == payload.action), None)
     if matched is None:
         return DataPermissionCheckResponse(
-            user_id=evaluation.user.id,
-            user=evaluation.user.username,
-            is_external=evaluation.user.is_external,
+            mode=evaluation.mode,
+            user_id=evaluation.user.id if evaluation.user is not None else None,
+            user=evaluation.user.username if evaluation.user is not None else None,
+            is_external=evaluation.user.is_external if evaluation.user is not None else False,
             app_id=evaluation.app.id if evaluation.app is not None else None,
             app_name=evaluation.app.name if evaluation.app is not None else None,
             intersection_mode=evaluation.intersection_mode,
@@ -472,17 +504,18 @@ async def check_data_permission(
             action=payload.action,
             action_exists=False,
             allowed=False,
-            user_allowed=False,
-            app_allowed=False if evaluation.intersection_mode else None,
+            user_allowed=False if evaluation.user is not None else None,
+            app_allowed=False if evaluation.app is not None else None,
             engine=evaluation.engine,
             sources=[],
             app_sources=[],
         )
 
     return DataPermissionCheckResponse(
-        user_id=evaluation.user.id,
-        user=evaluation.user.username,
-        is_external=evaluation.user.is_external,
+        mode=evaluation.mode,
+        user_id=evaluation.user.id if evaluation.user is not None else None,
+        user=evaluation.user.username if evaluation.user is not None else None,
+        is_external=evaluation.user.is_external if evaluation.user is not None else False,
         app_id=evaluation.app.id if evaluation.app is not None else None,
         app_name=evaluation.app.name if evaluation.app is not None else None,
         intersection_mode=evaluation.intersection_mode,
@@ -492,7 +525,7 @@ async def check_data_permission(
         action=matched.name,
         action_exists=True,
         allowed=matched.allowed,
-        user_allowed=bool(matched.user_allowed),
+        user_allowed=matched.user_allowed,
         app_allowed=matched.app_allowed,
         engine=evaluation.engine,
         sources=matched.sources,
@@ -554,18 +587,32 @@ async def get_user_data_inventory(
     source_id: Annotated[UUID | None, Query()] = None,
     action: Annotated[str | None, Query(max_length=64)] = None,
 ) -> UserDataInventoryResponse:
-    """List data permissions for a user, optionally intersected with an APP."""
-    internal_user, display_name, spicedb_subject_id = await _resolve_subject(
-        user_id=user_id,
-        user_identifier=user,
-        db=db,
-    )
+    """List data permissions for User, APP only (when user omitted), or User ∩ APP."""
+    has_user = user_id is not None or (user is not None and bool(user.strip()))
+    has_app = app_id is not None or (app is not None and bool(app.strip()))
+    if not has_user and not has_app:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="必須至少提供 user / user_id 或 app / app_id",
+        )
+
+    internal_user: User | None = None
+    display_name = ""
+    spicedb_subject_id: str | None = None
+    if has_user:
+        internal_user, display_name, spicedb_subject_id = await _resolve_subject(
+            user_id=user_id,
+            user_identifier=user,
+            db=db,
+        )
+
     app_obj = (
-        await _resolve_app(app_id=app_id, app_identifier=app, db=db)
-        if (app_id is not None or (app is not None and app.strip()))
-        else None
+        await _resolve_app(app_id=app_id, app_identifier=app, db=db) if has_app else None
     )
     app_id_str = str(app_obj.id) if app_obj is not None else None
+    mode: EvaluationMode = (
+        "intersection" if (has_user and has_app) else ("app_only" if has_app else "user_only")
+    )
 
     user_groups = internal_user.groups if internal_user is not None else []
     user_group_map = {str(group.id): group.name for group in user_groups}
@@ -594,11 +641,13 @@ async def get_user_data_inventory(
         grants_by_node_action.setdefault(key, []).append(grant)
 
     spicedb = getattr(request.app.state, "spicedb", None)
-    user_allowed_slots = await lookup_allowed_data_permissions(
-        spicedb,
-        subject_id=spicedb_subject_id,
-        subject_type="user",
-    )
+    user_allowed_slots: set[str] | None = None
+    if spicedb_subject_id is not None:
+        user_allowed_slots = await lookup_allowed_data_permissions(
+            spicedb,
+            subject_id=spicedb_subject_id,
+            subject_type="user",
+        )
     app_allowed_slots: set[str] | None = None
     if app_id_str is not None:
         app_allowed_slots = await lookup_allowed_data_permissions(
@@ -606,7 +655,7 @@ async def get_user_data_inventory(
             subject_id=app_id_str,
             subject_type="app",
         )
-    engine = "spicedb" if user_allowed_slots is not None else "db_fallback"
+    engine = "spicedb" if spicedb is not None else "db_fallback"
 
     action_filter = action.strip().lower() if action and action.strip() else None
 
@@ -618,19 +667,23 @@ async def get_user_data_inventory(
         lineage_grants: list[DataGrant],
         target_names: dict[tuple[str, UUID], str],
     ) -> DataActionDecision:
-        user_sources = _matching_grant_sources(
-            lineage_grants,
-            target_names,
-            internal_user_id_str,
-            display_name,
-            user_group_map,
-        )
         slot = data_permission_slot_id(target_type, str(target_id), str(act_id))
-        u_allowed = (
-            (slot in user_allowed_slots)
-            if user_allowed_slots is not None
-            else len(user_sources) > 0
-        )
+
+        u_allowed: bool | None = None
+        user_sources: list[DataGrantSource] = []
+        if has_user:
+            user_sources = _matching_grant_sources(
+                lineage_grants,
+                target_names,
+                internal_user_id_str,
+                display_name,
+                user_group_map,
+            )
+            u_allowed = (
+                (slot in user_allowed_slots)
+                if user_allowed_slots is not None
+                else len(user_sources) > 0
+            )
 
         a_allowed: bool | None = None
         a_sources: list[DataGrantSource] = []
@@ -646,9 +699,13 @@ async def get_user_data_inventory(
                 if app_allowed_slots is not None
                 else len(a_sources) > 0
             )
-            effective = u_allowed and a_allowed
+
+        if mode == "intersection":
+            effective = bool(u_allowed) and bool(a_allowed)
+        elif mode == "app_only":
+            effective = bool(a_allowed)
         else:
-            effective = u_allowed
+            effective = bool(u_allowed)
 
         return DataActionDecision(
             id=act_id,
@@ -776,6 +833,17 @@ async def get_user_data_inventory(
             )
         )
 
+    user_summary = (
+        PdpUserSummary(
+            id=internal_user.id if internal_user is not None else None,
+            username=display_name,
+            is_external=internal_user is None,
+            spicedb_subject=f"user:{spicedb_subject_id}",
+            groups=[GroupSummary(id=g.id, name=g.name) for g in user_groups],
+        )
+        if has_user and spicedb_subject_id is not None
+        else None
+    )
     app_summary = (
         PdpAppSummary(
             id=app_obj.id,
@@ -788,15 +856,10 @@ async def get_user_data_inventory(
     )
 
     return UserDataInventoryResponse(
-        user=PdpUserSummary(
-            id=internal_user.id if internal_user is not None else None,
-            username=display_name,
-            is_external=internal_user is None,
-            spicedb_subject=f"user:{spicedb_subject_id}",
-            groups=[GroupSummary(id=g.id, name=g.name) for g in user_groups],
-        ),
+        mode=mode,
+        user=user_summary,
         app=app_summary,
-        intersection_mode=app_obj is not None,
+        intersection_mode=mode == "intersection",
         engine=engine,
         summary=UserDataInventorySummary(
             total_sources=len(sources),
@@ -826,7 +889,7 @@ async def _resolve_app(
     cleaned = (app_identifier or "").strip()
     if not cleaned:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="請提供 APP ID 或 APP 名稱",
         )
 

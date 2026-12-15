@@ -111,8 +111,12 @@ class DataTargetSummary(BaseModel):
     path: str
 
 
+EvaluationMode = Literal["user_only", "app_only", "intersection"]
+
+
 class UserDataPermissionsResponse(BaseModel):
-    user: PdpUserSummary
+    mode: EvaluationMode = "user_only"
+    user: PdpUserSummary | None = None
     app: PdpAppSummary | None = None
     intersection_mode: bool = False
     target: DataTargetSummary
@@ -147,15 +151,18 @@ class DataPermissionCheckRequest(BaseModel):
         return cleaned
 
     @model_validator(mode="after")
-    def require_user_identifier(self) -> "DataPermissionCheckRequest":
-        if self.user_id is None and self.user is None:
-            raise ValueError("必須提供 user_id 或 user")
+    def require_subject_identifier(self) -> "DataPermissionCheckRequest":
+        has_user = self.user_id is not None or self.user is not None
+        has_app = self.app_id is not None or self.app is not None
+        if not has_user and not has_app:
+            raise ValueError("必須至少提供 user / user_id 或 app / app_id")
         return self
 
 
 class DataPermissionCheckResponse(BaseModel):
+    mode: EvaluationMode = "user_only"
     user_id: UUID | None = None
-    user: str
+    user: str | None = None
     is_external: bool = False
     app_id: UUID | None = None
     app_name: str | None = None
@@ -166,7 +173,7 @@ class DataPermissionCheckResponse(BaseModel):
     action: str
     action_exists: bool
     allowed: bool
-    user_allowed: bool
+    user_allowed: bool | None = None
     app_allowed: bool | None = None
     engine: str
     sources: list[DataGrantSource] = Field(default_factory=list)
@@ -209,7 +216,8 @@ class UserDataInventorySummary(BaseModel):
 
 
 class UserDataInventoryResponse(BaseModel):
-    user: PdpUserSummary
+    mode: EvaluationMode = "user_only"
+    user: PdpUserSummary | None = None
     app: PdpAppSummary | None = None
     intersection_mode: bool = False
     engine: str

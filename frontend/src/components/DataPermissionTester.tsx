@@ -257,14 +257,14 @@ export function DataPermissionTester({
   const runUserOrCombinedQuery = useCallback(
     async (userIdentifier: string, appId?: string) => {
       const cleaned = userIdentifier.trim();
-      if (!cleaned) {
+      if (!cleaned && !appId) {
         setUserResult(null);
         return;
       }
       setQuerying(true);
       setError(null);
       try {
-        const data = await fetchUserDataInventory(token, cleaned, {
+        const data = await fetchUserDataInventory(token, cleaned || undefined, {
           appId: appId || undefined,
           sourceId: selectedSourceId || undefined,
           action: selectedAction || undefined,
@@ -314,7 +314,7 @@ export function DataPermissionTester({
 
   useEffect(() => {
     if (subjectMode === "combined") {
-      if (activeQueryUser.trim() && selectedAppId) {
+      if (selectedAppId) {
         void runUserOrCombinedQuery(activeQueryUser, selectedAppId);
       } else {
         setUserResult(null);
@@ -332,7 +332,7 @@ export function DataPermissionTester({
     event.preventDefault();
     if (subjectMode === "combined") {
       const cleaned = userInput.trim();
-      if (!cleaned || !selectedAppId) {
+      if (!selectedAppId) {
         return;
       }
       setDropdownOpen(false);
@@ -367,11 +367,12 @@ export function DataPermissionTester({
   const hasExactMatch = suggestions.some(
     (u) => u.username.toLowerCase() === trimmedInput.toLowerCase() || u.id === trimmedInput,
   );
-  const isIntersection = subjectMode === "combined";
+  const isIntersection =
+    subjectMode === "combined" && Boolean(userResult?.intersection_mode);
 
   const canSubmit =
     subjectMode === "combined"
-      ? Boolean(trimmedInput && selectedAppId)
+      ? Boolean(selectedAppId)
       : subjectMode === "user"
         ? Boolean(trimmedInput)
         : Boolean(selectedAppId);
@@ -433,7 +434,9 @@ export function DataPermissionTester({
                   htmlFor="data-tester-user"
                   className="block text-xs font-medium text-slate-300"
                 >
-                  使用者（模糊搜尋或輸入外部 User）
+                  {subjectMode === "combined"
+                    ? "使用者（選填；留空即為 APP Only 模式）"
+                    : "使用者（模糊搜尋或輸入外部 User）"}
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -455,6 +458,9 @@ export function DataPermissionTester({
                       aria-label="清除輸入"
                       onClick={() => {
                         setUserInput("");
+                        if (subjectMode === "combined") {
+                          setActiveQueryUser("");
+                        }
                         setDropdownOpen(true);
                       }}
                       className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
@@ -657,30 +663,40 @@ export function DataPermissionTester({
                 <>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-semibold text-white">
-                      {userResult.intersection_mode && userResult.app
-                        ? `${userResult.user.username} 透過 APP「${userResult.app.name}」的最終資料權限`
-                        : `${userResult.user.username} 的資料權限總覽`}
+                      {userResult.mode === "app_only" && userResult.app
+                        ? `APP「${userResult.app.name}」的資料權限（APP Only）`
+                        : userResult.mode === "intersection" && userResult.user && userResult.app
+                          ? `${userResult.user.username} 透過 APP「${userResult.app.name}」的最終資料權限`
+                          : `${userResult.user?.username ?? ""} 的資料權限總覽`}
                     </h3>
-                    {userResult.intersection_mode && (
+                    {userResult.mode === "intersection" && (
                       <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/30">
                         交集模式 (User ∩ APP)
                       </span>
                     )}
-                    {userResult.user.is_external ? (
-                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-                        外部使用者 (External)
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-                        平台使用者
+                    {userResult.mode === "app_only" && (
+                      <span className="rounded-full bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-300 ring-1 ring-fuchsia-500/30">
+                        APP Only
                       </span>
                     )}
+                    {userResult.user &&
+                      (userResult.user.is_external ? (
+                        <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
+                          外部使用者 (External)
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+                          平台使用者
+                        </span>
+                      ))}
                     <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
                       Engine: {userResult.engine}
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    {userResult.user.is_external ? (
+                    {userResult.user === null ? (
+                      <>未指定使用者（APP Only 模式）</>
+                    ) : userResult.user.is_external ? (
                       <>
                         User Subject：
                         <code className="text-slate-300">{userResult.user.spicedb_subject}</code>

@@ -155,12 +155,9 @@ export function PermissionExplorer({
   const runQuery = useCallback(
     async (userIdentifier: string) => {
       const cleaned = userIdentifier.trim();
-      if (!cleaned) {
-        return;
-      }
 
       if (mode === "app") {
-        if (!selectedAppId) {
+        if (!cleaned || !selectedAppId) {
           setAppResult(null);
           return;
         }
@@ -180,7 +177,7 @@ export function PermissionExplorer({
           setQuerying(false);
         }
       } else {
-        if (!activeDataTarget) {
+        if (!activeDataTarget || (!cleaned && !selectedDataAppId)) {
           setDataResult(null);
           return;
         }
@@ -189,7 +186,7 @@ export function PermissionExplorer({
         try {
           const data = await fetchUserDataPermissions(
             token,
-            cleaned,
+            cleaned || undefined,
             activeDataTarget.type,
             activeDataTarget.id,
             selectedDataAppId || undefined,
@@ -211,15 +208,18 @@ export function PermissionExplorer({
   );
 
   useEffect(() => {
-    if (!loadingTargets && activeQueryUser.trim()) {
+    if (!loadingTargets && (activeQueryUser.trim() || (mode === "data" && selectedDataAppId))) {
       void runQuery(activeQueryUser);
     }
-  }, [loadingTargets, activeQueryUser, runQuery]);
+  }, [loadingTargets, activeQueryUser, mode, selectedDataAppId, runQuery]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleaned = userInput.trim();
-    if (!cleaned) {
+    if (mode === "app" && !cleaned) {
+      return;
+    }
+    if (mode === "data" && !cleaned && !selectedDataAppId) {
       return;
     }
     setDropdownOpen(false);
@@ -239,7 +239,9 @@ export function PermissionExplorer({
   );
 
   const canSubmit =
-    Boolean(trimmedInput) && (mode === "app" ? Boolean(selectedAppId) : Boolean(activeDataTarget));
+    mode === "app"
+      ? Boolean(trimmedInput && selectedAppId)
+      : Boolean(activeDataTarget && (trimmedInput || selectedDataAppId));
 
   return (
     <div className="space-y-6">
@@ -664,33 +666,45 @@ export function PermissionExplorer({
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-semibold text-white">
-                  {dataResult.intersection_mode && dataResult.app
-                    ? `${dataResult.user.username}（透過 ${dataResult.app.name}）→ ${dataResult.target.path}`
-                    : `${dataResult.user.username} → ${dataResult.target.path}`}
+                  {dataResult.mode === "app_only" && dataResult.app
+                    ? `APP「${dataResult.app.name}」→ ${dataResult.target.path}`
+                    : dataResult.mode === "intersection" && dataResult.user && dataResult.app
+                      ? `${dataResult.user.username}（透過 ${dataResult.app.name}）→ ${dataResult.target.path}`
+                      : `${dataResult.user?.username ?? ""} → ${dataResult.target.path}`}
                 </h3>
-                {dataResult.intersection_mode && (
+                {dataResult.mode === "intersection" && (
                   <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/30">
                     交集 (User ∩ APP)
+                  </span>
+                )}
+                {dataResult.mode === "app_only" && (
+                  <span className="rounded-full bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-300 ring-1 ring-fuchsia-500/30">
+                    APP Only
                   </span>
                 )}
                 <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-300 ring-1 ring-indigo-500/30">
                   {LEVEL_LABEL[dataResult.target.target_type]}
                 </span>
-                {dataResult.user.is_external ? (
-                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-                    外部使用者 (External)
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-                    平台使用者
-                  </span>
-                )}
+                {dataResult.user &&
+                  (dataResult.user.is_external ? (
+                    <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
+                      外部使用者 (External)
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+                      平台使用者
+                    </span>
+                  ))}
                 <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
                   Engine: {dataResult.engine}
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                {dataResult.user.is_external ? (
+                {dataResult.user === null ? (
+                  <>
+                    未指定使用者（APP Only 模式 · Owner：{dataResult.app?.owner_username ?? "—"}）
+                  </>
+                ) : dataResult.user.is_external ? (
                   <>
                     未註冊於本平台使用者清單（SpiceDB Subject:{" "}
                     <code className="text-slate-300">{dataResult.user.spicedb_subject}</code>）
