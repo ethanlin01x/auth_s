@@ -175,6 +175,52 @@ export interface UserDataPermissionsResponse {
   actions: DataActionDecision[];
 }
 
+export interface UserDataDocumentPermissions {
+  id: string;
+  name: string;
+  path: string;
+  allowed_actions: string[];
+  actions: DataActionDecision[];
+}
+
+export interface UserDataResourcePermissions {
+  id: string;
+  name: string;
+  path: string;
+  allowed_actions: string[];
+  actions: DataActionDecision[];
+  documents: UserDataDocumentPermissions[];
+}
+
+export interface UserDataSourcePermissions {
+  id: string;
+  name: string;
+  path: string;
+  allowed_actions: string[];
+  actions: DataActionDecision[];
+  resources: UserDataResourcePermissions[];
+}
+
+export interface UserDataInventoryResponse {
+  user: {
+    id: string | null;
+    username: string;
+    is_external: boolean;
+    spicedb_subject: string;
+    groups: GroupSummary[];
+  };
+  engine: string;
+  summary: {
+    total_sources: number;
+    total_resources: number;
+    total_documents: number;
+    accessible_sources: number;
+    accessible_resources: number;
+    accessible_documents: number;
+  };
+  sources: UserDataSourcePermissions[];
+}
+
 export interface LoginResponse {
   access_token: string;
   token_type: string;
@@ -507,6 +553,25 @@ export function fetchUserDataPermissions(
   });
   return requestJson<UserDataPermissionsResponse>(
     `/api/v1/pdp/data/permissions?${params.toString()}`,
+    { method: "GET" },
+    token,
+  );
+}
+
+export function fetchUserDataInventory(
+  token: string,
+  userQuery: string,
+  options?: { sourceId?: string; action?: string },
+): Promise<UserDataInventoryResponse> {
+  const params = new URLSearchParams({ user: userQuery });
+  if (options?.sourceId) {
+    params.set("source_id", options.sourceId);
+  }
+  if (options?.action?.trim()) {
+    params.set("action", options.action.trim());
+  }
+  return requestJson<UserDataInventoryResponse>(
+    `/api/v1/pdp/data/user-permissions?${params.toString()}`,
     { method: "GET" },
     token,
   );

@@ -158,3 +158,45 @@ class DataPermissionCheckResponse(BaseModel):
     allowed: bool
     engine: str
     sources: list[DataGrantSource] = Field(default_factory=list)
+
+
+class UserDataDocumentPermissions(BaseModel):
+    id: UUID
+    name: str
+    path: str
+    allowed_actions: list[str] = Field(default_factory=list)
+    actions: list[DataActionDecision] = Field(default_factory=list)
+
+
+class UserDataResourcePermissions(BaseModel):
+    id: UUID
+    name: str
+    path: str
+    allowed_actions: list[str] = Field(default_factory=list)
+    actions: list[DataActionDecision] = Field(default_factory=list)
+    documents: list[UserDataDocumentPermissions] = Field(default_factory=list)
+
+
+class UserDataSourcePermissions(BaseModel):
+    id: UUID
+    name: str
+    path: str
+    allowed_actions: list[str] = Field(default_factory=list)
+    actions: list[DataActionDecision] = Field(default_factory=list)
+    resources: list[UserDataResourcePermissions] = Field(default_factory=list)
+
+
+class UserDataInventorySummary(BaseModel):
+    total_sources: int
+    total_resources: int
+    total_documents: int
+    accessible_sources: int
+    accessible_resources: int
+    accessible_documents: int
+
+
+class UserDataInventoryResponse(BaseModel):
+    user: PdpUserSummary
+    engine: str
+    summary: UserDataInventorySummary
+    sources: list[UserDataSourcePermissions] = Field(default_factory=list)

@@ -8,6 +8,7 @@ from authzed.api.v1 import (
     CheckPermissionResponse,
     Consistency,
     DeleteRelationshipsRequest,
+    LookupResourcesRequest,
     ObjectReference,
     ReadSchemaRequest,
     Relationship,
@@ -279,6 +280,27 @@ async def check_bulk_resource_permissions(
             pair.item.permissionship == CheckPermissionResponse.PERMISSIONSHIP_HAS_PERMISSION
         )
     return decisions
+
+
+async def lookup_allowed_data_permissions(
+    client: AsyncClient | None,
+    user_id: str,
+) -> set[str] | None:
+    """Return all data_permission slot IDs where the user has `allowed` via SpiceDB."""
+    if client is None:
+        return None
+
+    stream = client.LookupResources(
+        LookupResourcesRequest(
+            consistency=Consistency(fully_consistent=True),
+            resource_object_type="data_permission",
+            permission="allowed",
+            subject=SubjectReference(
+                object=ObjectReference(object_type="user", object_id=user_id),
+            ),
+        )
+    )
+    return {item.resource_object_id async for item in stream}
 
 
 async def check_bulk_action_permissions(

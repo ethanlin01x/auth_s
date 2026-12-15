@@ -260,3 +260,126 @@ async def test_three_tier_data_hierarchy_dynamic_actions_and_inheritance(
         await client.delete(f"/api/v1/data/sources/{source['id']}", headers=headers)
     ).status_code == 204
     assert (await client.get("/api/v1/data/sources", headers=headers)).json() == []
+
+
+async def test_user_data_inventory_across_multiple_sources(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    alice = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "alice_inv", "password": "secret123"},
+            headers=headers,
+        )
+    ).json()
+    team = (
+        await client.post("/api/v1/groups", json={"name": "data-team"}, headers=headers)
+    ).json()
+    await client.post(
+        f"/api/v1/groups/{team['id']}/members",
+        json={"user_id": alice["id"]},
+        headers=headers,
+    )
+
+    src1 = (
+        await client.post("/api/v1/data/sources", json={"name": "lake_a"}, headers=headers)
+    ).json()
+    src2 = (
+        await client.post("/api/v1/data/sources", json={"name": "lake_b"}, headers=headers)
+    ).json()
+    src1_actions = {a["name"]: a for a in src1["actions"]}
+    src2_actions = {a["name"]: a for a in src2["actions"]}
+
+    res1 = (
+        await client.post(
+            f"/api/v1/data/sources/{src1['id']}/resources",
+            json={"name": "sales"},
+            headers=headers,
+        )
+    ).json()
+    doc1 = (
+        await client.post(
+            f"/api/v1/data/resources/{res1['id']}/documents",
+            json={"name": "orders"},
+            headers=headers,
+        )
+    ).json()
+    res2 = (
+        await client.post(
+            f"/api/v1/data/sources/{src2['id']}/resources",
+            json={"name": "public_bucket"},
+            headers=headers,
+        )
+    ).json()
+
+    # Grant select on lake_a -> data-team, and select on public_bucket -> public (user:*)
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "source",
+            "target_id": src1["id"],
+            "action_id": src1_actions["select"]["id"],
+            "subject_type": "group",
+            "subject_id": team["id"],
+        },
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "resource",
+            "target_id": res2["id"],
+            "action_id": src2_actions["select"]["id"],
+            "subject_type": "public",
+        },
+        headers=headers,
+    )
+
+    # Full inventory for alice_inv
+    inv = (
+        await client.get(
+            "/api/v1/pdp/data/user-permissions",
+            params={"user": "alice_inv"},
+            headers=headers,
+        )
+    ).json()
+    assert inv["summary"]["total_sources"] == 2
+    assert inv["summary"]["accessible_sources"] == 1
+    assert inv["summary"]["accessible_resources"] == 2
+    assert inv["summary"]["accessible_documents"] == 1
+    lake_a = next(s for s in inv["sources"] if s["name"] == "lake_a")
+    assert lake_a["allowed_actions"] == ["select"]
+    assert lake_a["resources"][0]["documents"][0]["id"] == doc1["id"]
+    assert lake_a["resources"][0]["documents"][0]["allowed_actions"] == ["select"]
+
+    # Action filter `insert` -> 0 accessible
+    inv_insert = (
+        await client.get(
+            "/api/v1/pdp/data/user-permissions",
+            params={"user": "alice_inv", "action": "insert"},
+            headers=headers,
+        )
+    ).json()
+    assert inv_insert["summary"]["accessible_sources"] == 0
+    assert inv_insert["summary"]["accessible_resources"] == 0
+
+    # External user inventory -> sees only public_bucket
+    ext_inv = (
+        await client.get(
+            "/api/v1/pdp/data/user-permissions",
+            params={"user": "guest@partner.io"},
+            headers=headers,
+        )
+    ).json()
+    assert ext_inv["user"]["is_external"] is True
+    assert ext_inv["summary"]["accessible_sources"] == 0
+    assert ext_inv["summary"]["accessible_resources"] == 1
+    assert ext_inv["summary"]["accessible_documents"] == 0

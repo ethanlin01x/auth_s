@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppManagement } from "@/components/AppManagement";
 import { DataManagement } from "@/components/DataManagement";
+import { DataPermissionTester } from "@/components/DataPermissionTester";
 import { GroupManagement } from "@/components/GroupManagement";
 import { LoginForm } from "@/components/LoginForm";
 import { PermissionExplorer } from "@/components/PermissionExplorer";
@@ -16,7 +17,7 @@ import {
   type User,
 } from "@/lib/api";
 
-type ActiveTab = "apps" | "data" | "groups" | "users" | "pdp";
+type ActiveTab = "apps" | "data" | "groups" | "users" | "pdp" | "data-test";
 
 function ServicePill({ label, ok }: { label: string; ok: boolean }) {
   return (
@@ -203,6 +204,17 @@ export default function App() {
           >
             權限查詢
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("data-test")}
+            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              activeTab === "data-test"
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            資料權限測試
+          </button>
         </nav>
       </header>
 
@@ -223,8 +235,14 @@ export default function App() {
             currentUser={currentUser}
             onUnauthorized={handleLogout}
           />
-        ) : (
+        ) : activeTab === "pdp" ? (
           <PermissionExplorer
+            token={token}
+            currentUser={currentUser}
+            onUnauthorized={handleLogout}
+          />
+        ) : (
+          <DataPermissionTester
             token={token}
             currentUser={currentUser}
             onUnauthorized={handleLogout}

@@ -1,0 +1,588 @@
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ApiError,
+  fetchUserDataInventory,
+  listDataSources,
+  listUsers,
+  type DataActionDecision,
+  type DataSourceItem,
+  type DataTargetType,
+  type User,
+  type UserDataInventoryResponse,
+} from "@/lib/api";
+
+interface DataPermissionTesterProps {
+  token: string;
+  currentUser: User;
+  onUnauthorized: () => void;
+}
+
+const LEVEL_LABEL: Record<DataTargetType, string> = {
+  source: "Source",
+  resource: "Resource",
+  document: "Document",
+};
+
+function ActionPermissionsRow({
+  badge,
+  badgeClass,
+  name,
+  allowedActions,
+  actions,
+}: {
+  badge: string;
+  badgeClass: string;
+  name: string;
+  allowedActions: string[];
+  actions: DataActionDecision[];
+}) {
+  const allowedDecisions = actions.filter((a) => a.allowed);
+
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${badgeClass}`}>
+          {badge}
+        </span>
+        <span className="text-sm font-medium text-white">{name}</span>
+      </div>
+
+      <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
+        {allowedActions.length === 0 ? (
+          <span className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-500">
+            無權限
+          </span>
+        ) : (
+          allowedDecisions.map((decision) => (
+            <div
+              key={decision.id}
+              className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5"
+            >
+              <span className="font-mono text-xs font-semibold text-emerald-200">
+                {decision.name}
+              </span>
+              {decision.sources.map((src, idx) => (
+                <span
+                  key={`${src.target_id}-${src.subject_label}-${idx}`}
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                    src.subject_type === "public"
+                      ? "bg-sky-500/20 text-sky-200"
+                      : src.subject_type === "group"
+                        ? "bg-indigo-500/20 text-indigo-200"
+                        : "bg-emerald-500/20 text-emerald-100"
+                  }`}
+                >
+                  {LEVEL_LABEL[src.target_type]}: {src.target_name} ·{" "}
+                  {src.subject_type === "public"
+                    ? "user:*"
+                    : src.subject_type === "group"
+                      ? `Group ${src.subject_label}`
+                      : `User ${src.subject_label}`}
+                </span>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function DataPermissionTester({
+  token,
+  currentUser,
+  onUnauthorized,
+}: DataPermissionTesterProps) {
+  const [sourceOptions, setSourceOptions] = useState<DataSourceItem[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState("");
+  const [selectedAction, setSelectedAction] = useState("");
+  const [onlyAccessible, setOnlyAccessible] = useState(true);
+
+  const [userInput, setUserInput] = useState(currentUser.username);
+  const [activeQueryUser, setActiveQueryUser] = useState(currentUser.username);
+  const [suggestions, setSuggestions] = useState<User[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const comboboxRef = useRef<HTMLDivElement | null>(null);
+
+  const [result, setResult] = useState<UserDataInventoryResponse | null>(null);
+  const [querying, setQuerying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void listDataSources(token)
+      .then((data) => {
+        if (active) {
+          setSourceOptions(data);
+        }
+      })
+      .catch((err) => {
+        if (active && err instanceof ApiError && err.status === 401) {
+          onUnauthorized();
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, onUnauthorized]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (comboboxRef.current && !comboboxRef.current.contains(event.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    if (!dropdownOpen) {
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchingUsers(true);
+      void listUsers(token, userInput)
+        .then((matched) => {
+          if (active) {
+            setSuggestions(matched);
+          }
+        })
+        .catch((err) => {
+          if (active && err instanceof ApiError && err.status === 401) {
+            onUnauthorized();
+          }
+        })
+        .finally(() => {
+          if (active) {
+            setSearchingUsers(false);
+          }
+        });
+    }, 150);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [dropdownOpen, userInput, token, onUnauthorized]);
+
+  const availableActionNames = useMemo(() => {
+    const names = new Set<string>();
+    const targetSources = selectedSourceId
+      ? sourceOptions.filter((s) => s.id === selectedSourceId)
+      : sourceOptions;
+    for (const src of targetSources) {
+      for (const act of src.actions) {
+        names.add(act.name);
+      }
+    }
+    return Array.from(names).sort();
+  }, [sourceOptions, selectedSourceId]);
+
+  const runQuery = useCallback(
+    async (userIdentifier: string) => {
+      const cleaned = userIdentifier.trim();
+      if (!cleaned) {
+        setResult(null);
+        return;
+      }
+      setQuerying(true);
+      setError(null);
+      try {
+        const data = await fetchUserDataInventory(token, cleaned, {
+          sourceId: selectedSourceId || undefined,
+          action: selectedAction || undefined,
+        });
+        setResult(data);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        setResult(null);
+        setError(err instanceof Error ? err.message : "查詢使用者資料權限失敗");
+      } finally {
+        setQuerying(false);
+      }
+    },
+    [token, selectedSourceId, selectedAction, onUnauthorized],
+  );
+
+  useEffect(() => {
+    if (activeQueryUser.trim()) {
+      void runQuery(activeQueryUser);
+    }
+  }, [activeQueryUser, runQuery]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleaned = userInput.trim();
+    if (!cleaned) {
+      return;
+    }
+    setDropdownOpen(false);
+    setActiveQueryUser(cleaned);
+    void runQuery(cleaned);
+  };
+
+  const handleSelectCandidate = (identifier: string) => {
+    setUserInput(identifier);
+    setActiveQueryUser(identifier);
+    setDropdownOpen(false);
+  };
+
+  const visibleSources = useMemo(() => {
+    if (!result) {
+      return [];
+    }
+    if (!onlyAccessible) {
+      return result.sources;
+    }
+    return result.sources
+      .map((src) => {
+        const filteredResources = src.resources
+          .map((res) => {
+            const filteredDocs = res.documents.filter((doc) => doc.allowed_actions.length > 0);
+            const keepRes = res.allowed_actions.length > 0 || filteredDocs.length > 0;
+            return keepRes ? { ...res, documents: filteredDocs } : null;
+          })
+          .filter((r): r is NonNullable<typeof r> => r !== null);
+
+        const keepSrc = src.allowed_actions.length > 0 || filteredResources.length > 0;
+        return keepSrc ? { ...src, resources: filteredResources } : null;
+      })
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+  }, [result, onlyAccessible]);
+
+  const trimmedInput = userInput.trim();
+  const hasExactMatch = suggestions.some(
+    (u) => u.username.toLowerCase() === trimmedInput.toLowerCase() || u.id === trimmedInput,
+  );
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <div className="mb-4">
+          <h2 className="text-base font-semibold text-white">使用者資料權限測試</h2>
+          <p className="mt-1 text-xs text-slate-400">
+            透過 SpiceDB <code className="text-slate-300">LookupResources</code> 一次盤點某個平台或外部使用者在所有{" "}
+            <code className="text-slate-300">Source &gt; Resource &gt; Document</code> 擁有哪些資料權限
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr_0.9fr_auto] sm:items-end">
+            <div ref={comboboxRef} className="relative">
+              <label
+                htmlFor="data-tester-user"
+                className="block text-xs font-medium text-slate-300"
+              >
+                使用者（模糊搜尋或輸入外部 User）
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id="data-tester-user"
+                  type="text"
+                  autoComplete="off"
+                  value={userInput}
+                  onFocus={() => setDropdownOpen(true)}
+                  onChange={(e) => {
+                    setUserInput(e.target.value);
+                    setDropdownOpen(true);
+                  }}
+                  placeholder="輸入帳號關鍵字，或外部 User（如 partner@external.io）"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-8 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                />
+                {userInput && (
+                  <button
+                    type="button"
+                    aria-label="清除輸入"
+                    onClick={() => {
+                      setUserInput("");
+                      setDropdownOpen(true);
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              {dropdownOpen && (
+                <div className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+                  {searchingUsers ? (
+                    <div className="px-3.5 py-3 text-xs text-slate-400">搜尋使用者中...</div>
+                  ) : (
+                    <>
+                      {suggestions.length > 0 ? (
+                        <div className="py-1">
+                          <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                            平台使用者
+                          </p>
+                          {suggestions.map((user) => (
+                            <button
+                              key={user.id}
+                              type="button"
+                              onClick={() => handleSelectCandidate(user.username)}
+                              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-sm text-slate-200 transition hover:bg-slate-800"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-medium text-white">{user.username}</span>
+                                <p className="truncate font-mono text-[11px] text-slate-500">
+                                  {user.id}
+                                </p>
+                              </div>
+                              {user.groups.length > 0 && (
+                                <span className="shrink-0 text-[11px] text-slate-400">
+                                  {user.groups.map((g) => g.name).join(", ")}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="px-3.5 py-2.5 text-xs text-slate-500">
+                          找不到相符的平台使用者
+                        </div>
+                      )}
+
+                      {trimmedInput && !hasExactMatch && (
+                        <div className="border-t border-slate-800 py-1">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectCandidate(trimmedInput)}
+                            className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
+                          >
+                            <span>
+                              以外部使用者測試：
+                              <strong className="ml-1 font-mono text-white">{trimmedInput}</strong>
+                            </span>
+                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                              External
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="data-tester-source"
+                className="block text-xs font-medium text-slate-300"
+              >
+                篩選 Source
+              </label>
+              <select
+                id="data-tester-source"
+                value={selectedSourceId}
+                onChange={(e) => {
+                  setSelectedSourceId(e.target.value);
+                  setSelectedAction("");
+                }}
+                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+              >
+                <option value="">全部 Source</option>
+                {sourceOptions.map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="data-tester-action"
+                className="block text-xs font-medium text-slate-300"
+              >
+                篩選 Action
+              </label>
+              <select
+                id="data-tester-action"
+                value={selectedAction}
+                onChange={(e) => setSelectedAction(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+              >
+                <option value="">全部 Action</option>
+                {availableActionNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={querying || !trimmedInput}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {querying ? "查詢中..." : "查詢資料權限"}
+            </button>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={onlyAccessible}
+              onChange={(e) => setOnlyAccessible(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-indigo-500"
+            />
+            僅顯示有權限的資料資產（取消勾選可檢視全部資料階層）
+          </label>
+        </form>
+
+        {error && (
+          <div className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200">
+            {error}
+          </div>
+        )}
+      </section>
+
+      {result && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-semibold text-white">
+                  {result.user.username} 的資料權限總覽
+                </h3>
+                {result.user.is_external ? (
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
+                    外部使用者 (External)
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+                    平台使用者
+                  </span>
+                )}
+                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
+                  Engine: {result.engine}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                {result.user.is_external ? (
+                  <>
+                    SpiceDB Subject：
+                    <code className="text-slate-300">{result.user.spicedb_subject}</code>
+                  </>
+                ) : (
+                  <>
+                    所屬 Group：
+                    {result.user.groups.length > 0
+                      ? result.user.groups.map((g) => g.name).join("、")
+                      : "無"}
+                  </>
+                )}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5">
+                <p className="text-[10px] uppercase tracking-wider text-slate-400">Sources</p>
+                <p className="text-sm font-semibold text-white">
+                  {result.summary.accessible_sources}
+                  <span className="text-xs font-normal text-slate-500">
+                    /{result.summary.total_sources}
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5">
+                <p className="text-[10px] uppercase tracking-wider text-slate-400">Resources</p>
+                <p className="text-sm font-semibold text-white">
+                  {result.summary.accessible_resources}
+                  <span className="text-xs font-normal text-slate-500">
+                    /{result.summary.total_resources}
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5">
+                <p className="text-[10px] uppercase tracking-wider text-slate-400">Documents</p>
+                <p className="text-sm font-semibold text-white">
+                  {result.summary.accessible_documents}
+                  <span className="text-xs font-normal text-slate-500">
+                    /{result.summary.total_documents}
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-4">
+            {result.summary.total_sources === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
+                系統尚未建立任何 Source，請先至「資料權限」建立資料階層。
+              </div>
+            ) : visibleSources.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
+                <p>此使用者在目前篩選條件下沒有任何資料權限。</p>
+                {onlyAccessible && (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyAccessible(false)}
+                    className="mt-2 text-xs text-indigo-400 underline hover:text-indigo-300"
+                  >
+                    顯示全部資料資產以檢視詳細結構
+                  </button>
+                )}
+              </div>
+            ) : (
+              visibleSources.map((src) => (
+                <div
+                  key={src.id}
+                  className="rounded-xl border border-slate-800 bg-slate-950/40 px-4 py-3"
+                >
+                  <ActionPermissionsRow
+                    badge="SRC"
+                    badgeClass="border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
+                    name={src.name}
+                    allowedActions={src.allowed_actions}
+                    actions={src.actions}
+                  />
+
+                  {src.resources.length > 0 && (
+                    <div className="mt-2 space-y-2 border-l border-slate-800 pl-4 ml-2">
+                      {src.resources.map((res) => (
+                        <div key={res.id} className="border-t border-slate-800/60 pt-1">
+                          <ActionPermissionsRow
+                            badge="RES"
+                            badgeClass="border-sky-500/40 bg-sky-500/15 text-sky-300"
+                            name={res.name}
+                            allowedActions={res.allowed_actions}
+                            actions={res.actions}
+                          />
+
+                          {res.documents.length > 0 && (
+                            <div className="mt-1 space-y-1 border-l border-slate-800 pl-4 ml-2">
+                              {res.documents.map((doc) => (
+                                <div key={doc.id} className="border-t border-slate-800/50 pt-0.5">
+                                  <ActionPermissionsRow
+                                    badge="DOC"
+                                    badgeClass="border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                    name={doc.name}
+                                    allowedActions={doc.allowed_actions}
+                                    actions={doc.actions}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
