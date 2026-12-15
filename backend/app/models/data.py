@@ -159,7 +159,7 @@ class DataGrant(Base):
         nullable=False,
     )
     subject_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    subject_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

@@ -1,4 +1,6 @@
+import hashlib
 import logging
+import re
 
 import grpc
 from authzed.api.v1 import (
@@ -204,6 +206,17 @@ async def delete_subject_relationships(
             subject_id,
             exc,
         )
+
+
+SPICEDB_SAFE_EXTERNAL_ID = re.compile(r"^[A-Za-z0-9_|\-=+]{1,100}$")
+
+
+def to_external_spicedb_subject_id(identifier: str) -> str:
+    """Convert any external user identifier into a deterministic SpiceDB-safe object_id."""
+    if SPICEDB_SAFE_EXTERNAL_ID.fullmatch(identifier):
+        return f"ext/{identifier}"
+    digest = hashlib.sha256(identifier.encode("utf-8")).hexdigest()[:32]
+    return f"ext/sha256/{digest}"
 
 
 def data_permission_slot_id(target_type: str, target_id: str, action_id: str) -> str:

@@ -1,14 +1,13 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { UserIdentifierCombobox } from "@/components/UserIdentifierCombobox";
 import {
   addGroupMember,
   ApiError,
   createGroup,
   deleteGroup,
   listGroups,
-  listUsers,
   removeGroupMember,
   type GroupItem,
-  type User,
 } from "@/lib/api";
 
 interface GroupManagementProps {
@@ -32,7 +31,6 @@ function formatDateTime(iso: string): string {
 
 export function GroupManagement({ token, onUnauthorized }: GroupManagementProps) {
   const [groups, setGroups] = useState<GroupItem[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -41,7 +39,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [selectedUserByGroup, setSelectedUserByGroup] = useState<Record<string, string>>({});
+  const [memberInputByGroup, setMemberInputByGroup] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -49,9 +47,8 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
     setLoading(true);
     setListError(null);
     try {
-      const [groupsData, usersData] = await Promise.all([listGroups(token), listUsers(token)]);
+      const groupsData = await listGroups(token);
       setGroups(groupsData);
-      setUsers(usersData);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -110,8 +107,9 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
     }
   };
 
-  const handleAddMember = async (group: GroupItem, userId: string) => {
-    if (!userId) {
+  const handleAddMember = async (group: GroupItem, rawIdentifier: string) => {
+    const cleaned = rawIdentifier.trim();
+    if (!cleaned) {
       return;
     }
     setNotice(null);
@@ -119,11 +117,15 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
     setBusyKey(`add:${group.id}`);
 
     try {
-      const updated = await addGroupMember(token, group.id, userId);
+      const updated = await addGroupMember(token, group.id, cleaned);
       setGroups((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-      setSelectedUserByGroup((prev) => ({ ...prev, [group.id]: "" }));
-      const addedUser = users.find((u) => u.id === userId);
-      setNotice(`已將「${addedUser?.username ?? userId}」加入 Group「${group.name}」`);
+      setMemberInputByGroup((prev) => ({ ...prev, [group.id]: "" }));
+      const added = updated.members.find(
+        (m) => m.username === cleaned || m.id === cleaned,
+      );
+      setNotice(
+        `已將「${added?.username ?? cleaned}」${added?.is_external ? "（外部使用者）" : ""}加入 Group「${group.name}」`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -246,10 +248,8 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
         ) : (
           <div className="space-y-4">
             {groups.map((group) => {
-              const memberIds = new Set(group.members.map((m) => m.id));
-              const availableUsers = users.filter((u) => !memberIds.has(u.id));
-              const selectedUserId =
-                selectedUserByGroup[group.id] || availableUsers[0]?.id || "";
+              const memberIds = new Set(group.members.filter((m) => !m.is_external).map((m) => m.id));
+              const memberInput = memberInputByGroup[group.id] ?? "";
               const isConfirming = confirmDeleteId === group.id;
               const isDeleting = busyKey === `delete:${group.id}`;
               const isAdding = busyKey === `add:${group.id}`;
@@ -312,10 +312,19 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                         const isRemoving = busyKey === `remove:${group.id}:${member.id}`;
                         return (
                           <span
-                            key={member.id}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-200"
+                            key={`${member.is_external ? "ext" : "int"}:${member.id}`}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                              member.is_external
+                                ? "border-amber-500/35 bg-amber-500/10 text-amber-200"
+                                : "border-indigo-500/30 bg-indigo-500/10 text-indigo-200"
+                            }`}
                           >
                             <span>{member.username}</span>
+                            {member.is_external && (
+                              <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold text-amber-300">
+                                External
+                              </span>
+                            )}
                             <button
                               type="button"
                               disabled={isRemoving}
@@ -323,7 +332,11 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                                 void handleRemoveMember(group, member.id, member.username)
                               }
                               title={`將 ${member.username} 移出 ${group.name}`}
-                              className="rounded-full px-1 text-indigo-300 transition hover:bg-indigo-500/30 hover:text-white disabled:opacity-50"
+                              className={`rounded-full px-1 transition hover:text-white disabled:opacity-50 ${
+                                member.is_external
+                                  ? "text-amber-300 hover:bg-amber-500/30"
+                                  : "text-indigo-300 hover:bg-indigo-500/30"
+                              }`}
                             >
                               ×
                             </button>
@@ -333,35 +346,37 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                     )}
                   </div>
 
-                  {availableUsers.length > 0 && (
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3">
-                      <select
-                        aria-label={`選擇要加入 ${group.name} 的使用者`}
-                        value={selectedUserId}
-                        onChange={(e) =>
-                          setSelectedUserByGroup((prev) => ({
-                            ...prev,
-                            [group.id]: e.target.value,
-                          }))
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleAddMember(group, memberInput);
+                    }}
+                    className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3"
+                  >
+                    <div className="min-w-[260px] flex-1">
+                      <UserIdentifierCombobox
+                        token={token}
+                        value={memberInput}
+                        onChange={(next) =>
+                          setMemberInputByGroup((prev) => ({ ...prev, [group.id]: next }))
                         }
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white outline-none focus:border-indigo-500"
-                      >
-                        {availableUsers.map((user) => (
-                          <option key={user.id} value={user.id}>
-                            {user.username}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={isAdding || !selectedUserId}
-                        onClick={() => void handleAddMember(group, selectedUserId)}
-                        className="rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-600/30 disabled:opacity-50"
-                      >
-                        {isAdding ? "加入中..." : "+ 加入成員"}
-                      </button>
+                        onUnauthorized={onUnauthorized}
+                        ariaLabel={`搜尋或輸入要加入 ${group.name} 的使用者`}
+                        placeholder="模糊搜尋平台使用者，或直接輸入外部 User ID / Email"
+                        excludeIds={memberIds}
+                        actionLabel="加入外部使用者"
+                        compact
+                        disabled={isAdding}
+                      />
                     </div>
-                  )}
+                    <button
+                      type="submit"
+                      disabled={isAdding || !memberInput.trim()}
+                      className="shrink-0 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-600/30 disabled:opacity-50"
+                    >
+                      {isAdding ? "加入中..." : "+ 加入成員"}
+                    </button>
+                  </form>
                 </div>
               );
             })}

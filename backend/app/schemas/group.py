@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class GroupCreateRequest(BaseModel):
@@ -17,12 +17,23 @@ class GroupCreateRequest(BaseModel):
 
 
 class GroupMemberAddRequest(BaseModel):
-    user_id: UUID
+    user_id: UUID | None = None
+    user: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_target(self) -> "GroupMemberAddRequest":
+        if self.user is not None:
+            cleaned = self.user.strip()
+            self.user = cleaned or None
+        if self.user_id is None and self.user is None:
+            raise ValueError("必須提供 user_id 或 user 識別碼")
+        return self
 
 
 class GroupMemberResponse(BaseModel):
-    id: UUID
+    id: str
     username: str
+    is_external: bool = False
 
 
 class GroupResponse(BaseModel):

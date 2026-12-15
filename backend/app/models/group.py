@@ -29,6 +29,28 @@ class GroupMember(Base):
     )
 
 
+class GroupExternalMember(Base):
+    __tablename__ = "group_external_members"
+
+    group_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("groups.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_identifier: Mapped[str] = mapped_column(
+        String(128),
+        primary_key=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    group: Mapped["Group"] = relationship("Group", back_populates="external_members")
+
+
 class Group(Base):
     __tablename__ = "groups"
 
@@ -45,4 +67,10 @@ class Group(Base):
         secondary="group_members",
         order_by="User.username",
         back_populates="groups",
+    )
+    external_members: Mapped[list[GroupExternalMember]] = relationship(
+        "GroupExternalMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        order_by="GroupExternalMember.user_identifier",
     )

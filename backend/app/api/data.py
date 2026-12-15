@@ -42,6 +42,7 @@ from app.spicedb.client import (
     delete_relationship,
     delete_resource_relationships,
     delete_subject_relationships,
+    to_external_spicedb_subject_id,
     touch_relationship,
     touch_relationships_batch,
 )
@@ -107,13 +108,19 @@ async def _get_global_action_names(db: AsyncSession) -> set[str]:
     return set(names)
 
 
-def _grant_spicedb_subject(subject_type: str, subject_id: str) -> tuple[str, str, str]:
+def _grant_spicedb_subject(
+    subject_type: str,
+    subject_id: str,
+    is_external_user: bool = False,
+) -> tuple[str, str, str]:
     if subject_type == "public":
         return "user", "*", ""
     if subject_type == "group":
         return "group", subject_id, "member"
     if subject_type == "app":
         return "app", subject_id, ""
+    if is_external_user:
+        return "user", to_external_spicedb_subject_id(subject_id), ""
     return "user", subject_id, ""
 
 
@@ -212,14 +219,18 @@ async def _serialize_grants(
 
     responses: list[DataGrantResponse] = []
     for grant in grants:
+        subject_is_external = False
         if grant.subject_type == "public":
             label = "所有人可用 (user:*)"
         elif grant.subject_type == "group":
             label = group_map.get(grant.subject_id, grant.subject_id)
         elif grant.subject_type == "app":
             label = app_map.get(grant.subject_id, grant.subject_id)
+        elif grant.subject_id in user_map:
+            label = user_map[grant.subject_id]
         else:
-            label = user_map.get(grant.subject_id, grant.subject_id)
+            label = grant.subject_id
+            subject_is_external = True
 
         responses.append(
             DataGrantResponse(
@@ -233,6 +244,7 @@ async def _serialize_grants(
                 subject_type=grant.subject_type,  # type: ignore[arg-type]
                 subject_id=grant.subject_id,
                 subject_label=label,
+                subject_is_external=subject_is_external,
                 created_at=grant.created_at,
             )
         )
@@ -964,18 +976,22 @@ async def create_data_grant(
         )
 
     assert payload.subject_id is not None
+    is_external_user = False
     if payload.subject_type == "user":
+        user: User | None = None
         try:
             subject_uuid = UUID(payload.subject_id)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="無效的 User ID 格式",
-            ) from exc
-        user = await db.scalar(select(User).where(User.id == subject_uuid))
+        except ValueError:
+            subject_uuid = None
+        if subject_uuid is not None:
+            user = await db.scalar(select(User).where(User.id == subject_uuid))
         if user is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該使用者")
-        normalized_subject_id = str(user.id)
+            user = await db.scalar(select(User).where(User.username == payload.subject_id))
+        if user is not None:
+            normalized_subject_id = str(user.id)
+        else:
+            normalized_subject_id = payload.subject_id
+            is_external_user = True
     elif payload.subject_type == "group":
         try:
             subject_uuid = UUID(payload.subject_id)
@@ -1038,6 +1054,7 @@ async def create_data_grant(
     subj_type, subj_id, subj_rel = _grant_spicedb_subject(
         payload.subject_type,
         normalized_subject_id,
+        is_external_user=is_external_user,
     )
     await touch_relationship(
         spicedb,
@@ -1081,7 +1098,21 @@ async def delete_data_grant(
         ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
 
     slot_id = data_permission_slot_id(grant.target_type, str(grant.target_id), str(grant.action_id))
-    subj_type, subj_id, subj_rel = _grant_spicedb_subject(grant.subject_type, grant.subject_id)
+    is_external_user = False
+    if grant.subject_type == "user":
+        try:
+            subject_uuid = UUID(grant.subject_id)
+        except ValueError:
+            is_external_user = True
+        else:
+            existing_user = await db.scalar(select(User).where(User.id == subject_uuid))
+            is_external_user = existing_user is None
+
+    subj_type, subj_id, subj_rel = _grant_spicedb_subject(
+        grant.subject_type,
+        grant.subject_id,
+        is_external_user=is_external_user,
+    )
 
     await db.delete(grant)
     await db.commit()

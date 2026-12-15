@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { UserIdentifierCombobox } from "@/components/UserIdentifierCombobox";
 import {
   ApiError,
   createDataDocument,
@@ -61,9 +62,11 @@ const TARGET_BADGE: Record<DataTargetType, { label: string; className: string }>
 function SubjectBadge({
   subjectType,
   label,
+  isExternal = false,
 }: {
   subjectType: DataSubjectType;
   label: string;
+  isExternal?: boolean;
 }) {
   if (subjectType === "public") {
     return (
@@ -83,6 +86,16 @@ function SubjectBadge({
     return (
       <span className="rounded-full border border-fuchsia-500/30 bg-fuchsia-500/10 px-2 py-0.5 text-xs font-medium text-fuchsia-200">
         APP: {label}
+      </span>
+    );
+  }
+  if (isExternal) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200">
+        <span>User: {label}</span>
+        <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold text-amber-300">
+          External
+        </span>
       </span>
     );
   }
@@ -252,13 +265,19 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         groups.some((g) => g.id === prev) ? prev : (groups[0]?.id ?? ""),
       );
     } else if (grantSubjectType === "user") {
-      setGrantSubjectId((prev) => (users.some((u) => u.id === prev) ? prev : (users[0]?.id ?? "")));
+      setGrantSubjectId((prev) =>
+        prev === "*" ||
+        groups.some((g) => g.id === prev) ||
+        apps.some((a) => a.id === prev)
+          ? ""
+          : prev,
+      );
     } else if (grantSubjectType === "app") {
       setGrantSubjectId((prev) => (apps.some((a) => a.id === prev) ? prev : (apps[0]?.id ?? "")));
     } else {
       setGrantSubjectId("*");
     }
-  }, [grantSubjectType, groups, users, apps]);
+  }, [grantSubjectType, groups, apps]);
 
   const handleAddGlobalAction = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -537,7 +556,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
     if (!selected || !grantActionId) {
       return;
     }
-    if (grantSubjectType !== "public" && !grantSubjectId) {
+    if (grantSubjectType !== "public" && !grantSubjectId.trim()) {
       return;
     }
     setError(null);
@@ -549,12 +568,17 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         target_id: selected.targetId,
         action_id: grantActionId,
         subject_type: grantSubjectType,
-        subject_id: grantSubjectType === "public" ? "*" : grantSubjectId,
+        subject_id: grantSubjectType === "public" ? "*" : grantSubjectId.trim(),
       });
       setGrantsData((prev) =>
         prev ? { ...prev, direct_grants: [...prev.direct_grants, created] } : prev,
       );
-      setNotice(`已授權 ${created.action_name} 給 ${created.subject_label}`);
+      if (grantSubjectType === "user") {
+        setGrantSubjectId("");
+      }
+      setNotice(
+        `已授權 ${created.action_name} 給 ${created.subject_label}${created.subject_is_external ? "（外部使用者）" : ""}`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -1205,19 +1229,17 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         )}
                       </select>
                     ) : (
-                      <select
-                        id="grant-subject-id"
-                        value={grantSubjectId}
-                        onChange={(e) => setGrantSubjectId(e.target.value)}
-                        disabled={users.length === 0}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
-                      >
-                        {users.map((user) => (
-                          <option key={user.id} value={user.id}>
-                            {user.username}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="mt-1.5">
+                        <UserIdentifierCombobox
+                          id="grant-subject-id"
+                          token={token}
+                          value={grantSubjectId}
+                          onChange={setGrantSubjectId}
+                          onUnauthorized={onUnauthorized}
+                          placeholder="搜尋平台帳號，或輸入外部 User ID / Email"
+                          actionLabel="授權給外部使用者"
+                        />
+                      </div>
                     )}
                   </div>
 
@@ -1226,7 +1248,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                     disabled={
                       busyKey === "create-grant" ||
                       !grantActionId ||
-                      (grantSubjectType !== "public" && !grantSubjectId)
+                      (grantSubjectType !== "public" && !grantSubjectId.trim())
                     }
                     className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                   >
@@ -1271,6 +1293,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                 <SubjectBadge
                                   subjectType={grant.subject_type}
                                   label={grant.subject_label}
+                                  isExternal={grant.subject_is_external}
                                 />
                               </td>
                               <td className="px-4 py-2.5 text-right">
@@ -1326,6 +1349,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                   <SubjectBadge
                                     subjectType={grant.subject_type}
                                     label={grant.subject_label}
+                                    isExternal={grant.subject_is_external}
                                   />
                                 </td>
                                 <td className="px-4 py-2.5 text-xs text-slate-400">

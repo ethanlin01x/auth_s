@@ -1,5 +1,3 @@
-import hashlib
-import re
 from typing import Annotated
 from uuid import UUID
 
@@ -13,6 +11,7 @@ from app.api.deps import ensure_owner_or_admin, get_current_user
 from app.db.session import get_db
 from app.models.app import App, AppAction
 from app.models.data import DataGrant, DataResource, DataSource
+from app.models.group import Group, GroupExternalMember
 from app.models.user import User
 from app.schemas.auth import GroupSummary
 from app.schemas.data import DataTargetType
@@ -44,38 +43,43 @@ from app.spicedb.client import (
     check_bulk_resource_permissions,
     data_permission_slot_id,
     lookup_allowed_data_permissions,
+    to_external_spicedb_subject_id,
 )
 
 router = APIRouter(prefix="/pdp", tags=["pdp"])
 
-SPICEDB_SAFE_EXTERNAL_ID = re.compile(r"^[A-Za-z0-9_|\-=+]{1,100}$")
 
-
-def _to_external_spicedb_subject_id(identifier: str) -> str:
-    """Convert any external user identifier into a deterministic SpiceDB-safe object_id."""
-    if SPICEDB_SAFE_EXTERNAL_ID.fullmatch(identifier):
-        return f"ext/{identifier}"
-    digest = hashlib.sha256(identifier.encode("utf-8")).hexdigest()[:32]
-    return f"ext/sha256/{digest}"
+async def _load_external_user_groups(identifier: str, db: AsyncSession) -> list[Group]:
+    return list(
+        (
+            await db.scalars(
+                select(Group)
+                .join(GroupExternalMember, GroupExternalMember.group_id == Group.id)
+                .where(GroupExternalMember.user_identifier == identifier)
+                .order_by(Group.name.asc())
+            )
+        ).all()
+    )
 
 
 async def _resolve_subject(
     user_id: UUID | None,
     user_identifier: str | None,
     db: AsyncSession,
-) -> tuple[User | None, str, str]:
+) -> tuple[User | None, str, str, list[Group]]:
     """Resolve either an internal registered User or an external subject identifier.
 
-    Returns (internal_user_or_none, display_name, spicedb_subject_id).
+    Returns (internal_user_or_none, display_name, spicedb_subject_id, groups).
     """
     if user_id is not None:
         user = await db.scalar(
             select(User).options(selectinload(User.groups)).where(User.id == user_id)
         )
         if user is not None:
-            return user, user.username, str(user.id)
+            return user, user.username, str(user.id), list(user.groups)
         raw = str(user_id)
-        return None, raw, _to_external_spicedb_subject_id(raw)
+        ext_groups = await _load_external_user_groups(raw, db)
+        return None, raw, to_external_spicedb_subject_id(raw), ext_groups
 
     cleaned = (user_identifier or "").strip()
     if not cleaned:
@@ -94,15 +98,16 @@ async def _resolve_subject(
             select(User).options(selectinload(User.groups)).where(User.id == parsed_uuid)
         )
         if user is not None:
-            return user, user.username, str(user.id)
+            return user, user.username, str(user.id), list(user.groups)
 
     user = await db.scalar(
         select(User).options(selectinload(User.groups)).where(User.username == cleaned)
     )
     if user is not None:
-        return user, user.username, str(user.id)
+        return user, user.username, str(user.id), list(user.groups)
 
-    return None, cleaned, _to_external_spicedb_subject_id(cleaned)
+    ext_groups = await _load_external_user_groups(cleaned, db)
+    return None, cleaned, to_external_spicedb_subject_id(cleaned), ext_groups
 
 
 async def _evaluate_user_app_permissions(
@@ -113,7 +118,7 @@ async def _evaluate_user_app_permissions(
     request: Request,
     db: AsyncSession,
 ) -> UserAppPermissionsResponse:
-    internal_user, display_name, spicedb_subject_id = await _resolve_subject(
+    internal_user, display_name, spicedb_subject_id, user_groups = await _resolve_subject(
         user_id=user_id,
         user_identifier=user_identifier,
         db=db,
@@ -131,7 +136,6 @@ async def _evaluate_user_app_permissions(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
-    user_groups = internal_user.groups if internal_user is not None else []
     user_group_ids = {group.id for group in user_groups}
     action_ids = [str(action.id) for action in app_obj.actions]
 
@@ -275,8 +279,9 @@ async def _evaluate_user_data_permissions(
     internal_user: User | None = None
     display_name = ""
     spicedb_subject_id: str | None = None
+    user_groups: list[Group] = []
     if has_user:
-        internal_user, display_name, spicedb_subject_id = await _resolve_subject(
+        internal_user, display_name, spicedb_subject_id, user_groups = await _resolve_subject(
             user_id=user_id,
             user_identifier=user_identifier,
             db=db,
@@ -293,7 +298,6 @@ async def _evaluate_user_data_permissions(
     source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
     ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
 
-    user_groups = internal_user.groups if internal_user is not None else []
     user_group_map = {str(group.id): group.name for group in user_groups}
     internal_user_id_str = str(internal_user.id) if internal_user is not None else None
 
@@ -562,7 +566,10 @@ def _matching_grant_sources(
                     subject_label="所有人可用 (user:*)",
                 )
             )
-        elif grant.subject_type == "user" and grant.subject_id == internal_user_id_str:
+        elif grant.subject_type == "user" and (
+            (internal_user_id_str is not None and grant.subject_id == internal_user_id_str)
+            or (internal_user_id_str is None and grant.subject_id == display_name)
+        ):
             matched.append(
                 DataGrantSource(
                     target_type=grant.target_type,  # type: ignore[arg-type]
@@ -609,8 +616,9 @@ async def get_user_data_inventory(
     internal_user: User | None = None
     display_name = ""
     spicedb_subject_id: str | None = None
+    user_groups: list[Group] = []
     if has_user:
-        internal_user, display_name, spicedb_subject_id = await _resolve_subject(
+        internal_user, display_name, spicedb_subject_id, user_groups = await _resolve_subject(
             user_id=user_id,
             user_identifier=user,
             db=db,
@@ -626,7 +634,6 @@ async def get_user_data_inventory(
         "intersection" if (has_user and has_app) else ("app_only" if has_app else "user_only")
     )
 
-    user_groups = internal_user.groups if internal_user is not None else []
     user_group_map = {str(group.id): group.name for group in user_groups}
     internal_user_id_str = str(internal_user.id) if internal_user is not None else None
 

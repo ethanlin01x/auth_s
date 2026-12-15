@@ -27,6 +27,7 @@ export interface User {
 export interface GroupMember {
   id: string;
   username: string;
+  is_external: boolean;
 }
 
 export interface GroupItem {
@@ -143,6 +144,7 @@ export interface DataGrantItem {
   subject_type: DataSubjectType;
   subject_id: string;
   subject_label: string;
+  subject_is_external: boolean;
   created_at: string;
 }
 
@@ -810,13 +812,13 @@ export function deleteGroup(token: string, groupId: string): Promise<void> {
 export function addGroupMember(
   token: string,
   groupId: string,
-  userId: string,
+  userIdentifier: string,
 ): Promise<GroupItem> {
   return requestJson<GroupItem>(
     `/api/v1/groups/${groupId}/members`,
     {
       method: "POST",
-      body: JSON.stringify({ user_id: userId }),
+      body: JSON.stringify({ user: userIdentifier }),
     },
     token,
   );
@@ -825,10 +827,11 @@ export function addGroupMember(
 export function removeGroupMember(
   token: string,
   groupId: string,
-  userId: string,
+  userIdentifier: string,
 ): Promise<void> {
+  const params = new URLSearchParams({ user: userIdentifier });
   return requestJson<void>(
-    `/api/v1/groups/${groupId}/members/${userId}`,
+    `/api/v1/groups/${groupId}/members?${params.toString()}`,
     { method: "DELETE" },
     token,
   );

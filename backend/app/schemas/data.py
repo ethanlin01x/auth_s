@@ -92,7 +92,7 @@ class DataGrantCreateRequest(BaseModel):
     target_id: UUID
     action_id: UUID
     subject_type: DataSubjectType
-    subject_id: str | None = Field(default=None, max_length=64)
+    subject_id: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def validate_subject(self) -> "DataGrantCreateRequest":
@@ -165,6 +165,7 @@ class DataGrantResponse(BaseModel):
     subject_type: DataSubjectType
     subject_id: str
     subject_label: str
+    subject_is_external: bool = False
     created_at: datetime
 
 

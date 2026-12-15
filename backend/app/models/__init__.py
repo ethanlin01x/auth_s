@@ -7,7 +7,7 @@ from app.models.data import (
     DataSourceAction,
     GlobalDataAction,
 )
-from app.models.group import Group, GroupMember
+from app.models.group import Group, GroupExternalMember, GroupMember
 from app.models.user import User
 
 __all__ = [
@@ -21,6 +21,7 @@ __all__ = [
     "DataSourceAction",
     "GlobalDataAction",
     "Group",
+    "GroupExternalMember",
     "GroupMember",
     "User",
 ]
