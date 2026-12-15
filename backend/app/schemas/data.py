@@ -50,6 +50,10 @@ class DataSourceCreateRequest(BaseModel):
         return deduped
 
 
+class DataSourceUpdateRequest(BaseModel):
+    owner_id: UUID
+
+
 class DataSourceActionCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 

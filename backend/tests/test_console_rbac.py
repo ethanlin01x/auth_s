@@ -420,3 +420,117 @@ async def test_delete_source_owner_conflict_and_admin_promotion(client: AsyncCli
     # Now admin can delete dave
     del_ok = await client.delete(f"/api/v1/users/{dave['id']}", headers=admin_headers)
     assert del_ok.status_code == 204
+
+
+async def test_transfer_app_and_source_owner(client: AsyncClient) -> None:
+    settings = get_settings()
+    admin_headers = await _login(
+        client,
+        settings.default_admin_username,
+        settings.default_admin_password,
+    )
+
+    alice = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "alice_owner", "password": "password123"},
+            headers=admin_headers,
+        )
+    ).json()
+    bob = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "bob_owner", "password": "password123"},
+            headers=admin_headers,
+        )
+    ).json()
+
+    app_obj = (
+        await client.post(
+            "/api/v1/apps",
+            json={"name": "transfer-app", "owner_id": alice["id"]},
+            headers=admin_headers,
+        )
+    ).json()
+    src_obj = (
+        await client.post(
+            "/api/v1/data/sources",
+            json={"name": "transfer_src", "owner_id": alice["id"]},
+            headers=admin_headers,
+        )
+    ).json()
+
+    alice_headers = await _login(client, "alice_owner", "password123")
+    bob_headers = await _login(client, "bob_owner", "password123")
+
+    # Non-admin cannot transfer APP or Source owner
+    assert (
+        await client.patch(
+            f"/api/v1/apps/{app_obj['id']}",
+            json={"owner_id": bob["id"]},
+            headers=alice_headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"/api/v1/data/sources/{src_obj['id']}",
+            json={"owner_id": bob["id"]},
+            headers=alice_headers,
+        )
+    ).status_code == 403
+
+    # Admin transfers both APP and Source from alice -> bob
+    app_updated = await client.patch(
+        f"/api/v1/apps/{app_obj['id']}",
+        json={"owner_id": bob["id"]},
+        headers=admin_headers,
+    )
+    assert app_updated.status_code == 200
+    assert app_updated.json()["owner_id"] == bob["id"]
+    assert app_updated.json()["owner_username"] == "bob_owner"
+
+    src_updated = await client.patch(
+        f"/api/v1/data/sources/{src_obj['id']}",
+        json={"owner_id": bob["id"]},
+        headers=admin_headers,
+    )
+    assert src_updated.status_code == 200
+    assert src_updated.json()["owner_id"] == bob["id"]
+    assert src_updated.json()["owner_username"] == "bob_owner"
+
+    # Visibility & permissions immediately move from alice to bob
+    assert (await client.get("/api/v1/apps", headers=alice_headers)).json() == []
+    assert (await client.get("/api/v1/data/sources", headers=alice_headers)).json() == []
+
+    bob_apps = (await client.get("/api/v1/apps", headers=bob_headers)).json()
+    assert [a["name"] for a in bob_apps] == ["transfer-app"]
+    bob_sources = (await client.get("/api/v1/data/sources", headers=bob_headers)).json()
+    assert [s["name"] for s in bob_sources] == ["transfer_src"]
+
+    # Bob can now manage both; alice gets 403
+    assert (
+        await client.post(
+            f"/api/v1/apps/{app_obj['id']}/actions",
+            json={"name": "read"},
+            headers=bob_headers,
+        )
+    ).status_code == 201
+    assert (
+        await client.post(
+            f"/api/v1/data/sources/{src_obj['id']}/resources",
+            json={"name": "orders"},
+            headers=bob_headers,
+        )
+    ).status_code == 201
+    assert (
+        await client.post(
+            f"/api/v1/data/sources/{src_obj['id']}/resources",
+            json={"name": "blocked"},
+            headers=alice_headers,
+        )
+    ).status_code == 403
+
+    # Alice no longer owns any APP or Source -> can now be deleted cleanly
+    assert (
+        await client.delete(f"/api/v1/users/{alice['id']}", headers=admin_headers)
+    ).status_code == 204

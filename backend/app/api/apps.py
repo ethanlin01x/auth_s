@@ -21,6 +21,7 @@ from app.schemas.app import (
     AppCreateRequest,
     AppOptionResponse,
     AppResponse,
+    AppUpdateRequest,
 )
 from app.schemas.auth import GroupSummary
 from app.spicedb.client import (
@@ -146,6 +147,72 @@ async def create_app(
     )
 
     return _to_app_response(app_obj, include_actions=False)
+
+
+@router.patch("/{app_id}", response_model=AppResponse)
+async def update_app(
+    app_id: UUID,
+    payload: AppUpdateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppResponse:
+    app_obj = await db.scalar(
+        select(App)
+        .options(
+            selectinload(App.owner),
+            selectinload(App.actions).selectinload(AppAction.groups),
+        )
+        .where(App.id == app_id)
+    )
+    if app_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="找不到該 APP",
+        )
+
+    new_owner = await db.scalar(select(User).where(User.id == payload.owner_id))
+    if new_owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="找不到指定的 Owner 使用者",
+        )
+
+    previous_owner_id = app_obj.owner_id
+    if previous_owner_id != new_owner.id:
+        app_obj.owner_id = new_owner.id
+        app_obj.owner = new_owner
+        await db.commit()
+
+        spicedb = getattr(request.app.state, "spicedb", None)
+        await delete_relationship(
+            spicedb,
+            resource_type="app",
+            resource_id=str(app_id),
+            relation="owner",
+            subject_type="user",
+            subject_id=str(previous_owner_id),
+        )
+        await touch_relationship(
+            spicedb,
+            resource_type="app",
+            resource_id=str(app_id),
+            relation="owner",
+            subject_type="user",
+            subject_id=str(new_owner.id),
+        )
+
+    refreshed = await db.scalar(
+        select(App)
+        .options(
+            selectinload(App.owner),
+            selectinload(App.actions).selectinload(AppAction.groups),
+        )
+        .where(App.id == app_id)
+        .execution_options(populate_existing=True)
+    )
+    assert refreshed is not None
+    return _to_app_response(refreshed)
 
 
 @router.delete("/{app_id}", status_code=status.HTTP_204_NO_CONTENT)

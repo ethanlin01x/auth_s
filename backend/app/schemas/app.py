@@ -22,6 +22,10 @@ class AppCreateRequest(BaseModel):
         return cleaned
 
 
+class AppUpdateRequest(BaseModel):
+    owner_id: UUID
+
+
 class AppActionCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     is_public: bool = False

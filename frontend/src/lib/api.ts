@@ -441,6 +441,17 @@ export function createApp(token: string, name: string, ownerId: string): Promise
   );
 }
 
+export function updateAppOwner(token: string, appId: string, ownerId: string): Promise<AppItem> {
+  return requestJson<AppItem>(
+    `/api/v1/apps/${appId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ owner_id: ownerId }),
+    },
+    token,
+  );
+}
+
 export function deleteApp(token: string, appId: string): Promise<void> {
   return requestJson<void>(`/api/v1/apps/${appId}`, { method: "DELETE" }, token);
 }
@@ -559,6 +570,21 @@ export function createDataSource(
     {
       method: "POST",
       body: JSON.stringify(ownerId ? { name, owner_id: ownerId } : { name }),
+    },
+    token,
+  );
+}
+
+export function updateDataSourceOwner(
+  token: string,
+  sourceId: string,
+  ownerId: string,
+): Promise<DataSourceItem> {
+  return requestJson<DataSourceItem>(
+    `/api/v1/data/sources/${sourceId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ owner_id: ownerId }),
     },
     token,
   );

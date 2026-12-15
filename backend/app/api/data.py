@@ -32,6 +32,7 @@ from app.schemas.data import (
     DataSourceActionResponse,
     DataSourceCreateRequest,
     DataSourceResponse,
+    DataSourceUpdateRequest,
     DataTargetType,
     GlobalDataActionCreateRequest,
     GlobalDataActionResponse,
@@ -456,6 +457,44 @@ async def create_data_source(
     )
     assert refreshed is not None
     return _to_source_response(refreshed, set(global_actions))
+
+
+@router.patch("/sources/{source_id}", response_model=DataSourceResponse)
+async def update_data_source(
+    source_id: UUID,
+    payload: DataSourceUpdateRequest,
+    _current_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataSourceResponse:
+    source = await db.scalar(select(DataSource).where(DataSource.id == source_id))
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+
+    new_owner = await db.scalar(select(User).where(User.id == payload.owner_id))
+    if new_owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="找不到指定的 Owner 使用者",
+        )
+
+    if source.owner_id != new_owner.id:
+        source.owner_id = new_owner.id
+        source.owner = new_owner
+        await db.commit()
+
+    global_names = await _get_global_action_names(db)
+    refreshed = await db.scalar(
+        select(DataSource)
+        .options(
+            selectinload(DataSource.owner),
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
+        .where(DataSource.id == source_id)
+        .execution_options(populate_existing=True)
+    )
+    assert refreshed is not None
+    return _to_source_response(refreshed, global_names)
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)

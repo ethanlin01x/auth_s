@@ -13,6 +13,7 @@ import {
   listUsers,
   unbindGroupFromAction,
   updateAppAction,
+  updateAppOwner,
   type AppActionItem,
   type AppItem,
   type DataSourceItem,
@@ -113,6 +114,29 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       setFormError(err instanceof Error ? err.message : "建立 APP 失敗");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleChangeAppOwner = async (appItem: AppItem, nextOwnerId: string) => {
+    if (!nextOwnerId || nextOwnerId === appItem.owner_id) {
+      return;
+    }
+    setNotice(null);
+    setListError(null);
+    setBusyKey(`owner-app:${appItem.id}`);
+
+    try {
+      const updated = await updateAppOwner(token, appItem.id, nextOwnerId);
+      setApps((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setNotice(`已將 APP「${updated.name}」的 Owner 更換為「${updated.owner_username}」`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setListError(err instanceof Error ? err.message : "更換 APP Owner 失敗");
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -431,9 +455,28 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <h3 className="text-base font-semibold text-white">{appItem.name}</h3>
-                        <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-                          Owner: <strong className="text-white">{appItem.owner_username}</strong>
-                        </span>
+                        {currentUser.is_admin && users.length > 0 ? (
+                          <label className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                            <span>Owner:</span>
+                            <select
+                              aria-label={`變更 ${appItem.name} 的 Owner`}
+                              value={appItem.owner_id}
+                              disabled={busyKey === `owner-app:${appItem.id}`}
+                              onChange={(e) => void handleChangeAppOwner(appItem, e.target.value)}
+                              className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-semibold text-white outline-none ring-1 ring-slate-700 transition hover:ring-indigo-500 focus:ring-indigo-500 disabled:opacity-50"
+                            >
+                              {users.map((user) => (
+                                <option key={user.id} value={user.id}>
+                                  {user.username}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : (
+                          <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                            Owner: <strong className="text-white">{appItem.owner_username}</strong>
+                          </span>
+                        )}
                         <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs text-indigo-300 ring-1 ring-indigo-500/20">
                           {appItem.actions.length} 個 Actions
                         </span>

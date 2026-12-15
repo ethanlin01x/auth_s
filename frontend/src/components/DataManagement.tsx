@@ -19,6 +19,7 @@ import {
   listGlobalDataActions,
   listGroups,
   listUsers,
+  updateDataSourceOwner,
   type AppOptionItem,
   type DataDocumentItem,
   type DataNodeGrantsResponse,
@@ -304,6 +305,28 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         return;
       }
       setError(err instanceof Error ? err.message : "移除全系統 Action 失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleChangeSourceOwner = async (sourceId: string, currentOwnerId: string, nextOwnerId: string) => {
+    if (!nextOwnerId || nextOwnerId === currentOwnerId) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusyKey(`owner-source:${sourceId}`);
+    try {
+      const updated = await updateDataSourceOwner(token, sourceId, nextOwnerId);
+      setSources((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setNotice(`已將 Source「${updated.name}」的 Owner 更換為「${updated.owner_username}」`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "更換 Source Owner 失敗");
     } finally {
       setBusyKey(null);
     }
@@ -958,12 +981,39 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         {TARGET_BADGE[selected.targetType].label}
                       </span>
                       <h2 className="text-lg font-bold text-white">{selectedContext.path}</h2>
-                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-                        Owner:{" "}
-                        <strong className="text-white">
-                          {selectedContext.source.owner_username}
-                        </strong>
-                      </span>
+                      {currentUser.is_admin &&
+                      selected.targetType === "source" &&
+                      users.length > 0 ? (
+                        <label className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                          <span>Owner:</span>
+                          <select
+                            aria-label={`變更 ${selectedContext.source.name} 的 Owner`}
+                            value={selectedContext.source.owner_id}
+                            disabled={busyKey === `owner-source:${selectedContext.source.id}`}
+                            onChange={(e) =>
+                              void handleChangeSourceOwner(
+                                selectedContext.source.id,
+                                selectedContext.source.owner_id,
+                                e.target.value,
+                              )
+                            }
+                            className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-semibold text-white outline-none ring-1 ring-slate-700 transition hover:ring-indigo-500 focus:ring-indigo-500 disabled:opacity-50"
+                          >
+                            {users.map((user) => (
+                              <option key={user.id} value={user.id}>
+                                {user.username}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                          Owner:{" "}
+                          <strong className="text-white">
+                            {selectedContext.source.owner_username}
+                          </strong>
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 font-mono text-xs text-slate-500">{selected.targetId}</p>
                   </div>
