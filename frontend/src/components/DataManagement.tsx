@@ -13,13 +13,13 @@ import {
   deleteDataSource,
   deleteDataSourceAction,
   deleteGlobalDataAction,
-  listApps,
+  listAppOptions,
   listDataGrants,
   listDataSources,
   listGlobalDataActions,
   listGroups,
   listUsers,
-  type AppItem,
+  type AppOptionItem,
   type DataDocumentItem,
   type DataNodeGrantsResponse,
   type DataResourceItem,
@@ -33,6 +33,7 @@ import {
 
 interface DataManagementProps {
   token: string;
+  currentUser: User;
   onUnauthorized: () => void;
 }
 
@@ -91,7 +92,7 @@ function SubjectBadge({
   );
 }
 
-export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
+export function DataManagement({ token, currentUser, onUnauthorized }: DataManagementProps) {
   const [globalActions, setGlobalActions] = useState<GlobalDataActionItem[]>([]);
   const [newGlobalActionName, setNewGlobalActionName] = useState("");
   const [confirmDeleteGlobalId, setConfirmDeleteGlobalId] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
   const [sources, setSources] = useState<DataSourceItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [apps, setApps] = useState<AppOptionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -109,6 +110,7 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
   const [loadingGrants, setLoadingGrants] = useState(false);
 
   const [newSourceName, setNewSourceName] = useState("");
+  const [newSourceOwnerId, setNewSourceOwnerId] = useState(currentUser.id);
   const [newResourceInput, setNewResourceInput] = useState<{ sourceId: string; name: string } | null>(
     null,
   );
@@ -131,13 +133,16 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
         listDataSources(token),
         listUsers(token),
         listGroups(token),
-        listApps(token),
+        listAppOptions(token),
       ]);
       setGlobalActions(globalActionsData);
       setSources(sourcesData);
       setUsers(usersData);
       setGroups(groupsData);
       setApps(appsData);
+      setNewSourceOwnerId((prev) =>
+        usersData.some((u) => u.id === prev) ? prev : (usersData[0]?.id ?? currentUser.id),
+      );
       setSelected((prev) => {
         if (prev) {
           const exists = sourcesData.some(
@@ -164,7 +169,7 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
     } finally {
       setLoading(false);
     }
-  }, [token, onUnauthorized]);
+  }, [token, currentUser.id, onUnauthorized]);
 
   useEffect(() => {
     void loadAll();
@@ -314,11 +319,11 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
     setNotice(null);
     setBusyKey("create-source");
     try {
-      const created = await createDataSource(token, cleaned);
+      const created = await createDataSource(token, cleaned, newSourceOwnerId || currentUser.id);
       setSources((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
       setNewSourceName("");
       setSelected({ targetType: "source", targetId: created.id });
-      setNotice(`已建立 Source「${created.name}」（含預設基本 Actions）`);
+      setNotice(`已建立 Source「${created.name}」（Owner: ${created.owner_username}，含全系統預設 Actions）`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -582,7 +587,9 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
               全系統資料 Actions（所有 Source 預設共用）
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              在此新增的 Action 會自動套用至所有既有與未來新建的 Source，並自動串接 SpiceDB 三層繼承鏈
+              {currentUser.is_admin
+                ? "在此新增的 Action 會自動套用至所有既有與未來新建的 Source，並自動串接 SpiceDB 三層繼承鏈"
+                : "由系統管理員統一維護的全系統通用 Actions（各 Source Owner 仍可在自己的 Source 下新增自訂 Action）"}
             </p>
           </div>
           <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs text-indigo-200 ring-1 ring-indigo-500/20">
@@ -597,7 +604,7 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
             globalActions.map((act) => {
               const isConfirming = confirmDeleteGlobalId === act.id;
               const isDeleting = busyKey === `delete-global:${act.id}`;
-              return isConfirming ? (
+              return currentUser.is_admin && isConfirming ? (
                 <span
                   key={act.id}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs text-rose-200"
@@ -625,39 +632,43 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-sky-200"
                 >
                   <span>{act.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteGlobalId(act.id)}
-                    title={`從全系統移除 Action ${act.name}`}
-                    className="rounded px-1 text-sky-300 hover:bg-sky-500/30 hover:text-white"
-                  >
-                    ×
-                  </button>
+                  {currentUser.is_admin && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteGlobalId(act.id)}
+                      title={`從全系統移除 Action ${act.name}`}
+                      className="rounded px-1 text-sky-300 hover:bg-sky-500/30 hover:text-white"
+                    >
+                      ×
+                    </button>
+                  )}
                 </span>
               );
             })
           )}
         </div>
 
-        <form
-          onSubmit={(e) => void handleAddGlobalAction(e)}
-          className="mt-3 flex flex-wrap gap-2"
-        >
-          <input
-            type="text"
-            value={newGlobalActionName}
-            onChange={(e) => setNewGlobalActionName(e.target.value)}
-            placeholder="輸入要套用到全系統的 Action（例如 export, download, approve）"
-            className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-500"
-          />
-          <button
-            type="submit"
-            disabled={!newGlobalActionName.trim() || busyKey === "add-global-action"}
-            className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
+        {currentUser.is_admin && (
+          <form
+            onSubmit={(e) => void handleAddGlobalAction(e)}
+            className="mt-3 flex flex-wrap gap-2"
           >
-            {busyKey === "add-global-action" ? "套用中..." : "+ 新增全系統 Action"}
-          </button>
-        </form>
+            <input
+              type="text"
+              value={newGlobalActionName}
+              onChange={(e) => setNewGlobalActionName(e.target.value)}
+              placeholder="輸入要套用到全系統的 Action（例如 export, download, approve）"
+              className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-500"
+            />
+            <button
+              type="submit"
+              disabled={!newGlobalActionName.trim() || busyKey === "add-global-action"}
+              className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
+            >
+              {busyKey === "add-global-action" ? "套用中..." : "+ 新增全系統 Action"}
+            </button>
+          </form>
+        )}
       </section>
 
       <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
@@ -666,7 +677,11 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
           <div className="mb-3 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-white">資料階層樹</h2>
-              <p className="text-[11px] text-slate-400">Source &gt; Resource &gt; Document</p>
+              <p className="text-[11px] text-slate-400">
+                {currentUser.is_admin
+                  ? "Source > Resource > Document"
+                  : "僅顯示您擔任 Owner 的 Source"}
+              </p>
             </div>
             <button
               type="button"
@@ -678,29 +693,54 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
             </button>
           </div>
 
-          <form onSubmit={(e) => void handleCreateSource(e)} className="mb-4 flex gap-1.5">
-            <input
-              type="text"
-              required
-              value={newSourceName}
-              onChange={(e) => setNewSourceName(e.target.value)}
-              placeholder="新增 Source（如 postgres_prod）"
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
-            />
-            <button
-              type="submit"
-              disabled={busyKey === "create-source"}
-              className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
-              + Source
-            </button>
-          </form>
+          {currentUser.is_admin && (
+            <form onSubmit={(e) => void handleCreateSource(e)} className="mb-4 space-y-2">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  required
+                  value={newSourceName}
+                  onChange={(e) => setNewSourceName(e.target.value)}
+                  placeholder="新增 Source（如 postgres_prod）"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={busyKey === "create-source"}
+                  className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  + Source
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <label htmlFor="new-source-owner" className="shrink-0 text-[11px] text-slate-400">
+                  Owner：
+                </label>
+                <select
+                  id="new-source-owner"
+                  value={newSourceOwnerId}
+                  onChange={(e) => setNewSourceOwnerId(e.target.value)}
+                  disabled={users.length === 0}
+                  className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                >
+                  {users.map((user) => (
+                    <option key={user.id} value={user.id}>
+                      {user.username}
+                      {user.id === currentUser.id ? "（目前登入）" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </form>
+          )}
 
           {loading && sources.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">載入資料樹中...</p>
           ) : sources.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-slate-800 py-8 text-center text-xs text-slate-500">
-              尚未建立任何 Source
+            <p className="rounded-lg border border-dashed border-slate-800 px-3 py-8 text-center text-xs text-slate-500">
+              {currentUser.is_admin
+                ? "尚未建立任何 Source"
+                : "您目前尚未擔任任何資料 Source 的 Owner，請聯繫系統管理員指派"}
             </p>
           ) : (
             <div className="space-y-2">
@@ -728,6 +768,11 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
                           SRC
                         </span>
                         <span className="truncate">{source.name}</span>
+                        {currentUser.is_admin && (
+                          <span className="ml-auto shrink-0 rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
+                            {source.owner_username}
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -906,46 +951,54 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
               <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <span
                         className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${TARGET_BADGE[selected.targetType].className}`}
                       >
                         {TARGET_BADGE[selected.targetType].label}
                       </span>
                       <h2 className="text-lg font-bold text-white">{selectedContext.path}</h2>
+                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                        Owner:{" "}
+                        <strong className="text-white">
+                          {selectedContext.source.owner_username}
+                        </strong>
+                      </span>
                     </div>
                     <p className="mt-1 font-mono text-xs text-slate-500">{selected.targetId}</p>
                   </div>
 
-                  <div>
-                    {confirmDeleteNode ? (
-                      <div className="inline-flex items-center gap-2">
+                  {(selected.targetType !== "source" || currentUser.is_admin) && (
+                    <div>
+                      {confirmDeleteNode ? (
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyKey === "delete-node"}
+                            onClick={() => void handleDeleteSelectedNode()}
+                            className="rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                          >
+                            {busyKey === "delete-node" ? "刪除中..." : "確認刪除"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteNode(false)}
+                            className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          disabled={busyKey === "delete-node"}
-                          onClick={() => void handleDeleteSelectedNode()}
-                          className="rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                          onClick={() => setConfirmDeleteNode(true)}
+                          className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                         >
-                          {busyKey === "delete-node" ? "刪除中..." : "確認刪除"}
+                          刪除{TARGET_BADGE[selected.targetType].label}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteNode(false)}
-                          className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteNode(true)}
-                        className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
-                      >
-                        刪除{TARGET_BADGE[selected.targetType].label}
-                      </button>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Source dynamic actions editor */}

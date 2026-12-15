@@ -66,7 +66,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
     try {
       const [appsData, usersData, groupsData, sourcesData] = await Promise.all([
         listApps(token),
-        listUsers(token),
+        currentUser.is_admin ? listUsers(token) : Promise.resolve<User[]>([]),
         listGroups(token),
         listDataSources(token),
       ]);
@@ -74,9 +74,11 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       setUsers(usersData);
       setGroups(groupsData);
       setDataSources(sourcesData);
-      setOwnerId((prev) =>
-        usersData.some((u) => u.id === prev) ? prev : (usersData[0]?.id ?? currentUser.id),
-      );
+      if (currentUser.is_admin) {
+        setOwnerId((prev) =>
+          usersData.some((u) => u.id === prev) ? prev : (usersData[0]?.id ?? currentUser.id),
+        );
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -86,7 +88,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
     } finally {
       setLoading(false);
     }
-  }, [token, currentUser.id, onUnauthorized]);
+  }, [token, currentUser.id, currentUser.is_admin, onUnauthorized]);
 
   useEffect(() => {
     void loadData();
@@ -302,82 +304,87 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <div className="mb-4">
-          <h2 className="text-base font-semibold text-white">新增 APP</h2>
-          <p className="mt-1 text-xs text-slate-400">
-            註冊受資料平台 PDP 納管的應用程式並指派 Owner
-          </p>
-        </div>
-
-        <form
-          onSubmit={(e) => void handleCreateApp(e)}
-          className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
-        >
-          <div>
-            <label htmlFor="app-name" className="block text-xs font-medium text-slate-300">
-              APP 名稱
-            </label>
-            <input
-              id="app-name"
-              type="text"
-              required
-              minLength={1}
-              maxLength={100}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="例如 analytics-bi"
-              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-            />
+      {currentUser.is_admin && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-white">新增 APP</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              註冊受資料平台 PDP 納管的應用程式並指派 Owner（僅 Admin 可建立或刪除 APP）
+            </p>
           </div>
 
-          <div>
-            <label htmlFor="app-owner" className="block text-xs font-medium text-slate-300">
-              Owner
-            </label>
-            <select
-              id="app-owner"
-              value={ownerId}
-              onChange={(e) => setOwnerId(e.target.value)}
-              disabled={users.length === 0}
-              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
-            >
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.username}
-                  {user.id === currentUser.id ? "（目前登入）" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <button
-            type="submit"
-            disabled={creating || users.length === 0}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+          <form
+            onSubmit={(e) => void handleCreateApp(e)}
+            className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
           >
-            {creating ? "建立中..." : "建立 APP"}
-          </button>
-        </form>
+            <div>
+              <label htmlFor="app-name" className="block text-xs font-medium text-slate-300">
+                APP 名稱
+              </label>
+              <input
+                id="app-name"
+                type="text"
+                required
+                minLength={1}
+                maxLength={100}
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="例如 analytics-bi"
+                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
 
-        {formError && (
-          <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-sm text-rose-200">
-            {formError}
-          </div>
-        )}
-        {notice && (
-          <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-sm text-emerald-200">
-            {notice}
-          </div>
-        )}
-      </section>
+            <div>
+              <label htmlFor="app-owner" className="block text-xs font-medium text-slate-300">
+                Owner
+              </label>
+              <select
+                id="app-owner"
+                value={ownerId}
+                onChange={(e) => setOwnerId(e.target.value)}
+                disabled={users.length === 0}
+                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+              >
+                {users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.username}
+                    {user.id === currentUser.id ? "（目前登入）" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={creating || users.length === 0}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {creating ? "建立中..." : "建立 APP"}
+            </button>
+          </form>
+
+          {formError && (
+            <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-sm text-rose-200">
+              {formError}
+            </div>
+          )}
+        </section>
+      )}
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+          {notice}
+        </div>
+      )}
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-white">APP 清單與 Action 權限設定</h2>
             <p className="mt-1 text-xs text-slate-400">
-              共 {apps.length} 個 APP；可為每個 APP 定義支援的 Action 並綁定授權 Group
+              {currentUser.is_admin
+                ? `共 ${apps.length} 個 APP；可為每個 APP 定義支援的 Action 並綁定授權 Group`
+                : `僅顯示您擔任 Owner 的 APP（共 ${apps.length} 個）；可管理支援的 Action 與授權 Group`}
             </p>
           </div>
           <button
@@ -402,7 +409,9 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
           </div>
         ) : apps.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-950/30 px-4 py-8 text-center text-sm text-slate-400">
-            尚未建立任何 APP，請從上方表單新增
+            {currentUser.is_admin
+              ? "尚未建立任何 APP，請從上方表單新增"
+              : "您目前尚未擔任任何 APP 的 Owner，請聯繫系統管理員指派"}
           </div>
         ) : (
           <div className="space-y-4">
@@ -434,36 +443,38 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                       </p>
                     </div>
 
-                    <div>
-                      {isConfirming ? (
-                        <div className="inline-flex items-center gap-2">
+                    {currentUser.is_admin && (
+                      <div>
+                        {isConfirming ? (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isDeletingApp}
+                              onClick={() => void handleDeleteApp(appItem)}
+                              className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-500 disabled:opacity-50"
+                            >
+                              {isDeletingApp ? "刪除中..." : "確認刪除"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingApp}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            disabled={isDeletingApp}
-                            onClick={() => void handleDeleteApp(appItem)}
-                            className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-500 disabled:opacity-50"
+                            onClick={() => setConfirmDeleteId(appItem.id)}
+                            className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
                           >
-                            {isDeletingApp ? "刪除中..." : "確認刪除"}
+                            刪除 APP
                           </button>
-                          <button
-                            type="button"
-                            disabled={isDeletingApp}
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
-                          >
-                            取消
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(appItem.id)}
-                          className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
-                        >
-                          刪除 APP
-                        </button>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Add Action bar */}
@@ -631,6 +642,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                   {/* APP -> Data Source/Resource/Document grants */}
                   <AppDataGrantsPanel
                     token={token}
+                    currentUser={currentUser}
                     appId={appItem.id}
                     appName={appItem.name}
                     dataSources={dataSources}

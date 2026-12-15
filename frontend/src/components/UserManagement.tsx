@@ -7,6 +7,7 @@ import {
   listGroups,
   listUsers,
   removeGroupMember,
+  updateUserAdmin,
   type GroupItem,
   type User,
 } from "@/lib/api";
@@ -39,12 +40,14 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
 
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [newIsAdmin, setNewIsAdmin] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingAdminId, setTogglingAdminId] = useState<string | null>(null);
   const [updatingGroupKey, setUpdatingGroupKey] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
@@ -76,11 +79,14 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
     setCreating(true);
 
     try {
-      const created = await createUser(token, newUsername.trim(), newPassword);
+      const created = await createUser(token, newUsername.trim(), newPassword, newIsAdmin);
       setUsers((prev) => [...prev, created]);
       setNewUsername("");
       setNewPassword("");
-      setNotice(`已新增使用者「${created.username}」`);
+      setNewIsAdmin(false);
+      setNotice(
+        `已新增${created.is_admin ? "系統管理員 (Admin)" : "使用者"}「${created.username}」`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -110,6 +116,30 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
       setListError(err instanceof Error ? err.message : "移除使用者失敗");
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleToggleAdmin = async (target: User) => {
+    setNotice(null);
+    setListError(null);
+    setTogglingAdminId(target.id);
+    const nextValue = !target.is_admin;
+    try {
+      const updated = await updateUserAdmin(token, target.id, nextValue);
+      setUsers((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setNotice(
+        nextValue
+          ? `已將「${target.username}」設為系統管理員 (Admin)`
+          : `已取消「${target.username}」的 Admin 權限`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setListError(err instanceof Error ? err.message : "更新角色權限失敗");
+    } finally {
+      setTogglingAdminId(null);
     }
   };
 
@@ -230,6 +260,16 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
           >
             {creating ? "新增中..." : "新增使用者"}
           </button>
+
+          <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-3">
+            <input
+              type="checkbox"
+              checked={newIsAdmin}
+              onChange={(e) => setNewIsAdmin(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>授予系統管理員 (Admin) 權限（可檢視並管理全系統所有 APP、資料 Source、群組與使用者）</span>
+          </label>
         </form>
 
         {formError && (
@@ -302,8 +342,17 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                   return (
                     <tr key={user.id} className="bg-slate-950/30 transition hover:bg-slate-900/60">
                       <td className="px-4 py-3 font-medium text-white">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span>{user.username}</span>
+                          {user.is_admin ? (
+                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
+                              Admin
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-400">
+                              一般使用者
+                            </span>
+                          )}
                           {isSelf && (
                             <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30">
                               目前登入
@@ -366,7 +415,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                       </td>
                       <td className="px-4 py-3 text-right">
                         {isSelf ? (
-                          <span className="text-xs text-slate-500">無法移除自己</span>
+                          <span className="text-xs text-slate-500">目前登入帳號</span>
                         ) : isConfirming ? (
                           <div className="inline-flex items-center gap-2">
                             <button
@@ -387,13 +436,31 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                             </button>
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(user.id)}
-                            className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
-                          >
-                            移除
-                          </button>
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={togglingAdminId === user.id}
+                              onClick={() => void handleToggleAdmin(user)}
+                              className={`rounded-md border px-2.5 py-1 text-xs font-medium transition disabled:opacity-50 ${
+                                user.is_admin
+                                  ? "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                                  : "border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                              }`}
+                            >
+                              {togglingAdminId === user.id
+                                ? "更新中..."
+                                : user.is_admin
+                                  ? "取消 Admin"
+                                  : "設為 Admin"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(user.id)}
+                              className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
+                            >
+                              移除
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>

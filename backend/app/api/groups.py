@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.data import DataGrant
 from app.models.group import Group, GroupMember
@@ -54,7 +54,7 @@ async def list_groups(
 @router.post("", response_model=GroupResponse, status_code=status.HTTP_201_CREATED)
 async def create_group(
     payload: GroupCreateRequest,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> GroupResponse:
     existing = await db.scalar(select(Group).where(Group.name == payload.name))
@@ -88,7 +88,7 @@ async def create_group(
 async def delete_group(
     group_id: UUID,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     group = await db.scalar(select(Group).where(Group.id == group_id))
@@ -127,7 +127,7 @@ async def add_group_member(
     group_id: UUID,
     payload: GroupMemberAddRequest,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> GroupResponse:
     group = await db.scalar(select(Group).where(Group.id == group_id))
@@ -188,7 +188,7 @@ async def remove_group_member(
     group_id: UUID,
     user_id: UUID,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     membership = await db.scalar(

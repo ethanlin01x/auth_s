@@ -7,10 +7,12 @@ import {
   type DataGrantItem,
   type DataSourceItem,
   type DataTargetType,
+  type User,
 } from "@/lib/api";
 
 interface AppDataGrantsPanelProps {
   token: string;
+  currentUser: User;
   appId: string;
   appName: string;
   dataSources: DataSourceItem[];
@@ -36,6 +38,7 @@ const TARGET_BADGE: Record<DataTargetType, { label: string; className: string }>
 
 export function AppDataGrantsPanel({
   token,
+  currentUser,
   appId,
   appName,
   dataSources,
@@ -46,6 +49,8 @@ export function AppDataGrantsPanel({
   const [grants, setGrants] = useState<DataGrantItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const ownedSourceIds = useMemo(() => new Set(dataSources.map((s) => s.id)), [dataSources]);
 
   const [sourceId, setSourceId] = useState(() => dataSources[0]?.id ?? "");
   const [resourceId, setResourceId] = useState("");
@@ -167,7 +172,9 @@ export function AppDataGrantsPanel({
 
       {dataSources.length === 0 ? (
         <p className="text-xs text-slate-500">
-          尚未建立任何資料 Source，請先至「資料權限」建立資料階層。
+          {currentUser.is_admin
+            ? "尚未建立任何資料 Source，請先至「資料權限」建立資料階層。"
+            : "您目前未擔任任何資料 Source 的 Owner，無法主動新增資料授權（下方仍可檢視此 APP 已被授予的資料權限）。"}
         </p>
       ) : (
         <form
@@ -270,14 +277,18 @@ export function AppDataGrantsPanel({
                   {grant.action_name}
                 </span>
               </div>
-              <button
-                type="button"
-                disabled={busyKey === `revoke:${grant.id}`}
-                onClick={() => void handleRevoke(grant)}
-                className="rounded px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15 disabled:opacity-50"
-              >
-                撤銷
-              </button>
+              {currentUser.is_admin || ownedSourceIds.has(grant.source_id) ? (
+                <button
+                  type="button"
+                  disabled={busyKey === `revoke:${grant.id}`}
+                  onClick={() => void handleRevoke(grant)}
+                  className="rounded px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15 disabled:opacity-50"
+                >
+                  撤銷
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-500">由 Source Owner 管理</span>
+              )}
             </div>
           ))}
         </div>

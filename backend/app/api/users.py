@@ -7,13 +7,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.models.app import App
-from app.models.data import DataGrant
+from app.models.data import DataGrant, DataSource
 from app.models.user import User
-from app.schemas.auth import GroupSummary, UserCreateRequest, UserResponse
+from app.schemas.auth import GroupSummary, UserCreateRequest, UserResponse, UserUpdateRequest
 from app.spicedb.client import delete_subject_relationships
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -28,6 +28,7 @@ def _to_user_response(user: User, include_groups: bool = True) -> UserResponse:
     return UserResponse(
         id=user.id,
         username=user.username,
+        is_admin=user.is_admin,
         created_at=user.created_at,
         groups=groups,
     )
@@ -55,7 +56,7 @@ async def list_users(
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def create_user(
     payload: UserCreateRequest,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
     existing = await db.scalar(select(User).where(User.username == payload.username))
@@ -68,6 +69,7 @@ async def create_user(
     user = User(
         username=payload.username,
         password_hash=hash_password(payload.password),
+        is_admin=payload.is_admin,
     )
     db.add(user)
     try:
@@ -83,11 +85,39 @@ async def create_user(
     return _to_user_response(user, include_groups=False)
 
 
+@router.patch("/{user_id}", response_model=UserResponse)
+async def update_user(
+    user_id: UUID,
+    payload: UserUpdateRequest,
+    current_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserResponse:
+    if user_id == current_user.id and not payload.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="無法移除自己目前的 Admin 權限",
+        )
+
+    user = await db.scalar(
+        select(User).options(selectinload(User.groups)).where(User.id == user_id)
+    )
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="找不到該使用者",
+        )
+
+    user.is_admin = payload.is_admin
+    await db.commit()
+    await db.refresh(user, attribute_names=["groups"])
+    return _to_user_response(user)
+
+
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
     user_id: UUID,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     if user_id == current_user.id:
@@ -108,6 +138,15 @@ async def delete_user(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"該使用者仍為 APP「{owned_app.name}」的 Owner，請先移除相關 APP",
+        )
+
+    owned_source = await db.scalar(
+        select(DataSource).where(DataSource.owner_id == user_id).limit(1)
+    )
+    if owned_source is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"該使用者仍為資料 Source「{owned_source.name}」的 Owner，請先移除相關 Source",
         )
 
     await db.execute(

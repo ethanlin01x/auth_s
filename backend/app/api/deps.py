@@ -46,3 +46,23 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+async def require_admin(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    if not current_user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="需要系統管理員 (Admin) 權限",
+        )
+    return current_user
+
+
+def ensure_owner_or_admin(current_user: User, owner_id: UUID, resource_label: str) -> None:
+    if current_user.is_admin or owner_id == current_user.id:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"您沒有權限存取此{resource_label}（僅 Admin 或 Owner 可操作）",
+    )

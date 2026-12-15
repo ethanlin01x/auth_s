@@ -44,12 +44,14 @@ export default function App() {
     clearStoredToken();
     setToken(null);
     setCurrentUser(null);
+    setActiveTab("apps");
   }, []);
 
   const handleLoginSuccess = useCallback((response: LoginResponse) => {
     setStoredToken(response.access_token);
     setToken(response.access_token);
     setCurrentUser(response.user);
+    setActiveTab("apps");
     setAuthChecking(false);
   }, []);
 
@@ -114,6 +116,11 @@ export default function App() {
     return <LoginForm onSuccess={handleLoginSuccess} />;
   }
 
+  const effectiveTab: ActiveTab =
+    !currentUser.is_admin && (activeTab === "groups" || activeTab === "users")
+      ? "apps"
+      : activeTab;
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/70 backdrop-blur">
@@ -134,8 +141,19 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-sm text-slate-300">
-              登入中：<strong className="font-semibold text-white">{currentUser.username}</strong>
+            <span className="flex items-center gap-2 text-sm text-slate-300">
+              <span>
+                登入中：<strong className="font-semibold text-white">{currentUser.username}</strong>
+              </span>
+              {currentUser.is_admin ? (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
+                  Admin
+                </span>
+              ) : (
+                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-slate-700">
+                  Owner
+                </span>
+              )}
             </span>
             <button
               type="button"
@@ -152,7 +170,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab("apps")}
             className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-              activeTab === "apps"
+              effectiveTab === "apps"
                 ? "border-indigo-500 text-white"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
@@ -163,40 +181,44 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab("data")}
             className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-              activeTab === "data"
+              effectiveTab === "data"
                 ? "border-indigo-500 text-white"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
             資料權限
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("groups")}
-            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-              activeTab === "groups"
-                ? "border-indigo-500 text-white"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            群組設定
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("users")}
-            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-              activeTab === "users"
-                ? "border-indigo-500 text-white"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            使用者管理
-          </button>
+          {currentUser.is_admin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab("groups")}
+                className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+                  effectiveTab === "groups"
+                    ? "border-indigo-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                群組設定
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("users")}
+                className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+                  effectiveTab === "users"
+                    ? "border-indigo-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                使用者管理
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab("pdp-test")}
             className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-              activeTab === "pdp-test"
+              effectiveTab === "pdp-test"
                 ? "border-indigo-500 text-white"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
@@ -207,17 +229,21 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-8">
-        {activeTab === "apps" ? (
+        {effectiveTab === "apps" ? (
           <AppManagement
             token={token}
             currentUser={currentUser}
             onUnauthorized={handleLogout}
           />
-        ) : activeTab === "data" ? (
-          <DataManagement token={token} onUnauthorized={handleLogout} />
-        ) : activeTab === "groups" ? (
+        ) : effectiveTab === "data" ? (
+          <DataManagement
+            token={token}
+            currentUser={currentUser}
+            onUnauthorized={handleLogout}
+          />
+        ) : effectiveTab === "groups" ? (
           <GroupManagement token={token} onUnauthorized={handleLogout} />
-        ) : activeTab === "users" ? (
+        ) : effectiveTab === "users" ? (
           <UserManagement
             token={token}
             currentUser={currentUser}

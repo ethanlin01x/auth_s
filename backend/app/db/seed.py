@@ -42,6 +42,7 @@ async def seed_default_user(session: AsyncSession, settings: Settings | None = N
         user = User(
             username=cfg.default_admin_username,
             password_hash=hash_password(cfg.default_admin_password),
+            is_admin=True,
         )
         session.add(user)
         await session.commit()

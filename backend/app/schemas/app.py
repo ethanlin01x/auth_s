@@ -54,6 +54,13 @@ class AppActionResponse(BaseModel):
     groups: list[GroupSummary] = Field(default_factory=list)
 
 
+class AppOptionResponse(BaseModel):
+    id: UUID
+    name: str
+    owner_id: UUID
+    owner_username: str
+
+
 class AppResponse(BaseModel):
     id: UUID
     name: str

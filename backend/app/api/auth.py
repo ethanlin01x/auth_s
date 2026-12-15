@@ -18,6 +18,7 @@ def _serialize_user(user: User) -> UserResponse:
     return UserResponse(
         id=user.id,
         username=user.username,
+        is_admin=user.is_admin,
         created_at=user.created_at,
         groups=[GroupSummary(id=group.id, name=group.name) for group in user.groups],
     )

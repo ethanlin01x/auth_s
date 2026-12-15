@@ -24,6 +24,7 @@ def _normalize_action_name(value: str) -> str:
 
 class DataSourceCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    owner_id: UUID | None = None
     actions: list[str] | None = None
 
     @field_validator("name")
@@ -142,6 +143,8 @@ class DataResourceResponse(BaseModel):
 class DataSourceResponse(BaseModel):
     id: UUID
     name: str
+    owner_id: UUID
+    owner_username: str
     created_at: datetime
     actions: list[DataSourceActionResponse] = Field(default_factory=list)
     resources: list[DataResourceResponse] = Field(default_factory=list)

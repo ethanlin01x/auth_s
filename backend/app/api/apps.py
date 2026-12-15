@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_user
+from app.api.deps import ensure_owner_or_admin, get_current_user, require_admin
 from app.db.session import get_db
 from app.models.app import App, AppAction, AppActionGroup
 from app.models.data import DataGrant
@@ -19,6 +19,7 @@ from app.schemas.app import (
     AppActionResponse,
     AppActionUpdateRequest,
     AppCreateRequest,
+    AppOptionResponse,
     AppResponse,
 )
 from app.schemas.auth import GroupSummary
@@ -60,12 +61,32 @@ def _to_app_response(app_obj: App, include_actions: bool = True) -> AppResponse:
     )
 
 
-@router.get("", response_model=list[AppResponse])
-async def list_apps(
+@router.get("/options", response_model=list[AppOptionResponse])
+async def list_app_options(
     _current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[AppResponse]:
+) -> list[AppOptionResponse]:
+    """Lightweight APP directory for Data Source Owners assigning APP data grants."""
     result = await db.scalars(
+        select(App).options(selectinload(App.owner)).order_by(App.name.asc())
+    )
+    return [
+        AppOptionResponse(
+            id=app_obj.id,
+            name=app_obj.name,
+            owner_id=app_obj.owner_id,
+            owner_username=app_obj.owner.username,
+        )
+        for app_obj in result.all()
+    ]
+
+
+@router.get("", response_model=list[AppResponse])
+async def list_apps(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[AppResponse]:
+    stmt = (
         select(App)
         .options(
             selectinload(App.owner),
@@ -73,6 +94,9 @@ async def list_apps(
         )
         .order_by(App.created_at.asc())
     )
+    if not current_user.is_admin:
+        stmt = stmt.where(App.owner_id == current_user.id)
+    result = await db.scalars(stmt)
     return [_to_app_response(app_obj) for app_obj in result.all()]
 
 
@@ -80,7 +104,7 @@ async def list_apps(
 async def create_app(
     payload: AppCreateRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AppResponse:
     target_owner_id = payload.owner_id or current_user.id
@@ -128,7 +152,7 @@ async def create_app(
 async def delete_app(
     app_id: UUID,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     app_obj = await db.scalar(
@@ -166,12 +190,13 @@ async def delete_app(
 @router.get("/{app_id}/actions", response_model=list[AppActionResponse])
 async def list_app_actions(
     app_id: UUID,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[AppActionResponse]:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     result = await db.scalars(
         select(AppAction)
@@ -191,12 +216,13 @@ async def create_app_action(
     app_id: UUID,
     payload: AppActionCreateRequest,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AppActionResponse:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     existing = await db.scalar(
         select(AppAction).where(AppAction.app_id == app_id, AppAction.name == payload.name)
@@ -248,9 +274,14 @@ async def update_app_action(
     action_id: UUID,
     payload: AppActionUpdateRequest,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AppActionResponse:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
     action = await db.scalar(
         select(AppAction)
         .options(selectinload(AppAction.groups))
@@ -296,9 +327,14 @@ async def delete_app_action(
     app_id: UUID,
     action_id: UUID,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
     action = await db.scalar(
         select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
     )
@@ -327,9 +363,14 @@ async def bind_group_to_action(
     action_id: UUID,
     payload: AppActionGroupBindRequest,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AppActionResponse:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
     action = await db.scalar(
         select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
     )
@@ -391,9 +432,14 @@ async def unbind_group_from_action(
     action_id: UUID,
     group_id: UUID,
     request: Request,
-    _current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
     action = await db.scalar(
         select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
     )

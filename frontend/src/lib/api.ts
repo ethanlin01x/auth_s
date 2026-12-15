@@ -19,6 +19,7 @@ export interface GroupSummary {
 export interface User {
   id: string;
   username: string;
+  is_admin: boolean;
   created_at: string;
   groups: GroupSummary[];
 }
@@ -42,6 +43,13 @@ export interface AppActionItem {
   is_public: boolean;
   created_at: string;
   groups: GroupSummary[];
+}
+
+export interface AppOptionItem {
+  id: string;
+  name: string;
+  owner_id: string;
+  owner_username: string;
 }
 
 export interface AppItem {
@@ -117,6 +125,8 @@ export interface DataResourceItem {
 export interface DataSourceItem {
   id: string;
   name: string;
+  owner_id: string;
+  owner_username: string;
   created_at: string;
   actions: DataSourceActionItem[];
   resources: DataResourceItem[];
@@ -377,12 +387,32 @@ export function listUsers(token: string, query?: string): Promise<User[]> {
   return requestJson<User[]>(path, { method: "GET" }, token);
 }
 
-export function createUser(token: string, username: string, password: string): Promise<User> {
+export function createUser(
+  token: string,
+  username: string,
+  password: string,
+  isAdmin = false,
+): Promise<User> {
   return requestJson<User>(
     "/api/v1/users",
     {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, is_admin: isAdmin }),
+    },
+    token,
+  );
+}
+
+export function updateUserAdmin(
+  token: string,
+  userId: string,
+  isAdmin: boolean,
+): Promise<User> {
+  return requestJson<User>(
+    `/api/v1/users/${userId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ is_admin: isAdmin }),
     },
     token,
   );
@@ -390,6 +420,10 @@ export function createUser(token: string, username: string, password: string): P
 
 export function deleteUser(token: string, userId: string): Promise<void> {
   return requestJson<void>(`/api/v1/users/${userId}`, { method: "DELETE" }, token);
+}
+
+export function listAppOptions(token: string): Promise<AppOptionItem[]> {
+  return requestJson<AppOptionItem[]>("/api/v1/apps/options", { method: "GET" }, token);
 }
 
 export function listApps(token: string): Promise<AppItem[]> {
@@ -515,12 +549,16 @@ export function listDataSources(token: string): Promise<DataSourceItem[]> {
   return requestJson<DataSourceItem[]>("/api/v1/data/sources", { method: "GET" }, token);
 }
 
-export function createDataSource(token: string, name: string): Promise<DataSourceItem> {
+export function createDataSource(
+  token: string,
+  name: string,
+  ownerId?: string,
+): Promise<DataSourceItem> {
   return requestJson<DataSourceItem>(
     "/api/v1/data/sources",
     {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(ownerId ? { name, owner_id: ownerId } : { name }),
     },
     token,
   );

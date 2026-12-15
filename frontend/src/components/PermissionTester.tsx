@@ -113,6 +113,13 @@ export function PermissionTester({
         </div>
       </div>
 
+      {!currentUser.is_admin && (
+        <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+          目前以 Owner 身分檢視：權限測試僅開放查詢您擔任 Owner 的 APP（{appOptions.length} 個）與資料 Source（
+          {sourceOptions.length} 個）。
+        </div>
+      )}
+
       {error && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
           {error}

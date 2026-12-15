@@ -25,6 +25,7 @@ class LoginRequest(BaseModel):
 class UserCreateRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=4, max_length=128)
+    is_admin: bool = False
 
     @field_validator("username")
     @classmethod
@@ -37,9 +38,14 @@ class UserCreateRequest(BaseModel):
         return cleaned
 
 
+class UserUpdateRequest(BaseModel):
+    is_admin: bool
+
+
 class UserResponse(BaseModel):
     id: UUID
     username: str
+    is_admin: bool = False
     created_at: datetime
     groups: list[GroupSummary] = Field(default_factory=list)
 
