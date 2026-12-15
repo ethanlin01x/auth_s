@@ -63,8 +63,10 @@ export interface ActionDecision {
 
 export interface UserAppPermissionsResponse {
   user: {
-    id: string;
+    id: string | null;
     username: string;
+    is_external: boolean;
+    spicedb_subject: string;
     groups: GroupSummary[];
   };
   app: {
@@ -159,8 +161,10 @@ export function fetchCurrentUser(token: string): Promise<User> {
   return requestJson<User>("/api/v1/auth/me", { method: "GET" }, token);
 }
 
-export function listUsers(token: string): Promise<User[]> {
-  return requestJson<User[]>("/api/v1/users", { method: "GET" }, token);
+export function listUsers(token: string, query?: string): Promise<User[]> {
+  const trimmed = query?.trim();
+  const path = trimmed ? `/api/v1/users?q=${encodeURIComponent(trimmed)}` : "/api/v1/users";
+  return requestJson<User[]>(path, { method: "GET" }, token);
 }
 
 export function createUser(token: string, username: string, password: string): Promise<User> {
@@ -264,10 +268,10 @@ export function unbindGroupFromAction(
 
 export function fetchUserAppPermissions(
   token: string,
-  userId: string,
+  userQuery: string,
   appId: string,
 ): Promise<UserAppPermissionsResponse> {
-  const params = new URLSearchParams({ user_id: userId, app_id: appId });
+  const params = new URLSearchParams({ user: userQuery, app_id: appId });
   return requestJson<UserAppPermissionsResponse>(
     `/api/v1/pdp/permissions?${params.toString()}`,
     { method: "GET" },

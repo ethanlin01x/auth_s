@@ -1,8 +1,8 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -36,10 +36,18 @@ def _to_user_response(user: User, include_groups: bool = True) -> UserResponse:
 async def list_users(
     _current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    q: Annotated[str | None, Query(max_length=100)] = None,
 ) -> list[UserResponse]:
-    result = await db.scalars(
-        select(User).options(selectinload(User.groups)).order_by(User.created_at.asc())
-    )
+    stmt = select(User).options(selectinload(User.groups))
+    if q is not None and q.strip():
+        pattern = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                User.username.ilike(pattern),
+                cast(User.id, String).ilike(pattern),
+            )
+        )
+    result = await db.scalars(stmt.order_by(User.created_at.asc()))
     return [_to_user_response(user) for user in result.all()]
 
 

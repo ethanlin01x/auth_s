@@ -329,3 +329,83 @@ async def test_public_action_allows_any_user_without_groups(client: AsyncClient)
         )
     ).json()
     assert after_off["allowed_actions"] == []
+
+
+async def test_user_fuzzy_search_and_external_user_pdp_query(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    await client.post(
+        "/api/v1/users",
+        json={"username": "alice_wang", "password": "secret123"},
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/users",
+        json={"username": "bob_chen", "password": "secret123"},
+        headers=headers,
+    )
+
+    # Fuzzy search by substring (case-insensitive)
+    search_res = await client.get("/api/v1/users", params={"q": "ALICE"}, headers=headers)
+    assert search_res.status_code == 200
+    assert [u["username"] for u in search_res.json()] == ["alice_wang"]
+
+    # Create APP with public read and private write
+    app_obj = (
+        await client.post("/api/v1/apps", json={"name": "open-lake"}, headers=headers)
+    ).json()
+    await client.post(
+        f"/api/v1/apps/{app_obj['id']}/actions",
+        json={"name": "read", "is_public": True},
+        headers=headers,
+    )
+    await client.post(
+        f"/api/v1/apps/{app_obj['id']}/actions",
+        json={"name": "write", "is_public": False},
+        headers=headers,
+    )
+
+    # Query internal user by username string
+    internal_res = await client.get(
+        "/api/v1/pdp/permissions",
+        params={"user": "alice_wang", "app_id": app_obj["id"]},
+        headers=headers,
+    )
+    assert internal_res.status_code == 200
+    internal_data = internal_res.json()
+    assert internal_data["user"]["is_external"] is False
+    assert internal_data["user"]["username"] == "alice_wang"
+    assert internal_data["allowed_actions"] == ["read"]
+
+    # Query external user (email with @ and .)
+    ext_res = await client.get(
+        "/api/v1/pdp/permissions",
+        params={"user": "partner@external.io", "app_id": app_obj["id"]},
+        headers=headers,
+    )
+    assert ext_res.status_code == 200
+    ext_data = ext_res.json()
+    assert ext_data["user"]["is_external"] is True
+    assert ext_data["user"]["id"] is None
+    assert ext_data["user"]["username"] == "partner@external.io"
+    assert ext_data["user"]["spicedb_subject"].startswith("user:ext/sha256/")
+    assert ext_data["allowed_actions"] == ["read"]
+
+    # Check API with external user string
+    ext_chk = await client.post(
+        "/api/v1/pdp/check",
+        json={"user": "partner_01", "app_id": app_obj["id"], "action": "read"},
+        headers=headers,
+    )
+    assert ext_chk.status_code == 200
+    assert ext_chk.json()["is_external"] is True
+    assert ext_chk.json()["allowed"] is True
+    assert ext_chk.json()["via_public"] is True
