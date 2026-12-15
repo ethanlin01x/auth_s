@@ -35,7 +35,7 @@ async def login(
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="帳號或密碼錯誤",
+            detail="Incorrect username or password",
         )
 
     token = create_access_token(user_id=user.id, username=user.username)

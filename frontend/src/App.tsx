@@ -107,7 +107,7 @@ export default function App() {
   if (authChecking) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-slate-400">
-        驗證登入狀態中...
+        Verifying session...
       </main>
     );
   }
@@ -117,9 +117,7 @@ export default function App() {
   }
 
   const effectiveTab: ActiveTab =
-    !currentUser.is_admin && (activeTab === "groups" || activeTab === "users")
-      ? "apps"
-      : activeTab;
+    !currentUser.is_admin && (activeTab === "groups" || activeTab === "users") ? "apps" : activeTab;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -130,7 +128,7 @@ export default function App() {
               <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
                 Centralized Data Platform
               </p>
-              <h1 className="text-lg font-bold text-white">PDP 權限管理系統</h1>
+              <h1 className="text-lg font-bold text-white">PDP Permission Management</h1>
             </div>
             {health && (
               <div className="hidden items-center gap-2 border-l border-slate-800 pl-3 sm:flex">
@@ -143,7 +141,8 @@ export default function App() {
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-2 text-sm text-slate-300">
               <span>
-                登入中：<strong className="font-semibold text-white">{currentUser.username}</strong>
+                Signed in as:{" "}
+                <strong className="font-semibold text-white">{currentUser.username}</strong>
               </span>
               {currentUser.is_admin ? (
                 <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
@@ -160,7 +159,7 @@ export default function App() {
               onClick={handleLogout}
               className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
             >
-              登出
+              Sign out
             </button>
           </div>
         </div>
@@ -175,7 +174,7 @@ export default function App() {
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
-            APP 設定
+            APP Settings
           </button>
           <button
             type="button"
@@ -186,7 +185,7 @@ export default function App() {
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
-            資料權限
+            Data Permissions
           </button>
           {currentUser.is_admin && (
             <>
@@ -199,7 +198,7 @@ export default function App() {
                     : "border-transparent text-slate-400 hover:text-slate-200"
                 }`}
               >
-                群組設定
+                Groups
               </button>
               <button
                 type="button"
@@ -210,7 +209,7 @@ export default function App() {
                     : "border-transparent text-slate-400 hover:text-slate-200"
                 }`}
               >
-                使用者管理
+                Users
               </button>
             </>
           )}
@@ -223,38 +222,22 @@ export default function App() {
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
-            權限測試
+            Permission Testing
           </button>
         </nav>
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-8">
         {effectiveTab === "apps" ? (
-          <AppManagement
-            token={token}
-            currentUser={currentUser}
-            onUnauthorized={handleLogout}
-          />
+          <AppManagement token={token} currentUser={currentUser} onUnauthorized={handleLogout} />
         ) : effectiveTab === "data" ? (
-          <DataManagement
-            token={token}
-            currentUser={currentUser}
-            onUnauthorized={handleLogout}
-          />
+          <DataManagement token={token} currentUser={currentUser} onUnauthorized={handleLogout} />
         ) : effectiveTab === "groups" ? (
           <GroupManagement token={token} onUnauthorized={handleLogout} />
         ) : effectiveTab === "users" ? (
-          <UserManagement
-            token={token}
-            currentUser={currentUser}
-            onUnauthorized={handleLogout}
-          />
+          <UserManagement token={token} currentUser={currentUser} onUnauthorized={handleLogout} />
         ) : (
-          <PermissionTester
-            token={token}
-            currentUser={currentUser}
-            onUnauthorized={handleLogout}
-          />
+          <PermissionTester token={token} currentUser={currentUser} onUnauthorized={handleLogout} />
         )}
       </main>
     </div>

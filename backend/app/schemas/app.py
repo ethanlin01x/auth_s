@@ -18,7 +18,7 @@ class AppCreateRequest(BaseModel):
     def strip_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("APP 名稱不可為空白")
+            raise ValueError("APP name must not be blank")
         return cleaned
 
 
@@ -35,9 +35,12 @@ class AppActionCreateRequest(BaseModel):
     def validate_action_name(cls, value: str) -> str:
         cleaned = value.strip().lower()
         if not cleaned:
-            raise ValueError("Action 名稱不可為空白")
+            raise ValueError("Action name must not be blank")
         if not ACTION_NAME_PATTERN.match(cleaned):
-            raise ValueError("Action 名稱僅能包含英數、底線、連字號、點或冒號")
+            raise ValueError(
+                "Action name may only contain letters, digits, underscores, hyphens, "
+                "dots, or colons"
+            )
         return cleaned
 
 
@@ -83,7 +86,7 @@ class AppApiKeyCreateRequest(BaseModel):
     def strip_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("API Key 名稱不可為空白")
+            raise ValueError("API Key name must not be blank")
         return cleaned
 
 

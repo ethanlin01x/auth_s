@@ -125,9 +125,10 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
 
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceOwnerId, setNewSourceOwnerId] = useState(currentUser.id);
-  const [newResourceInput, setNewResourceInput] = useState<{ sourceId: string; name: string } | null>(
-    null,
-  );
+  const [newResourceInput, setNewResourceInput] = useState<{
+    sourceId: string;
+    name: string;
+  } | null>(null);
   const [newDocInput, setNewDocInput] = useState<{ resourceId: string; name: string } | null>(null);
   const [newActionName, setNewActionName] = useState("");
 
@@ -179,7 +180,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "無法載入資料權限設定");
+      setError(err instanceof Error ? err.message : "Failed to load data permission settings");
     } finally {
       setLoading(false);
     }
@@ -237,7 +238,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
           onUnauthorized();
           return;
         }
-        setError(err instanceof Error ? err.message : "無法載入節點授權清單");
+        setError(err instanceof Error ? err.message : "Failed to load node grants");
       } finally {
         setLoadingGrants(false);
       }
@@ -256,7 +257,9 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
 
   useEffect(() => {
     const actions = selectedContext?.source.actions ?? [];
-    setGrantActionId((prev) => (actions.some((a) => a.id === prev) ? prev : (actions[0]?.id ?? "")));
+    setGrantActionId((prev) =>
+      actions.some((a) => a.id === prev) ? prev : (actions[0]?.id ?? ""),
+    );
   }, [selectedContext]);
 
   useEffect(() => {
@@ -266,9 +269,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
       );
     } else if (grantSubjectType === "user") {
       setGrantSubjectId((prev) =>
-        prev === "*" ||
-        groups.some((g) => g.id === prev) ||
-        apps.some((a) => a.id === prev)
+        prev === "*" || groups.some((g) => g.id === prev) || apps.some((a) => a.id === prev)
           ? ""
           : prev,
       );
@@ -293,14 +294,14 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
       setNewGlobalActionName("");
       await loadAll();
       setNotice(
-        `已新增全系統資料 Action「${created.name}」（已自動套用至 ${created.applied_sources_count} 個既有 Source）`,
+        `Added system-wide data Action "${created.name}" (automatically applied to ${created.applied_sources_count} existing Source(s))`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "新增全系統 Action 失敗");
+      setError(err instanceof Error ? err.message : "Failed to add system-wide Action");
     } finally {
       setBusyKey(null);
     }
@@ -317,19 +318,23 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
       if (selected) {
         await loadGrants(selected);
       }
-      setNotice(`已移除全系統資料 Action「${target.name}」並同步從所有 Source 移除`);
+      setNotice(`Removed system-wide data Action "${target.name}" from all Sources`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "移除全系統 Action 失敗");
+      setError(err instanceof Error ? err.message : "Failed to remove system-wide Action");
     } finally {
       setBusyKey(null);
     }
   };
 
-  const handleChangeSourceOwner = async (sourceId: string, currentOwnerId: string, nextOwnerId: string) => {
+  const handleChangeSourceOwner = async (
+    sourceId: string,
+    currentOwnerId: string,
+    nextOwnerId: string,
+  ) => {
     if (!nextOwnerId || nextOwnerId === currentOwnerId) {
       return;
     }
@@ -339,13 +344,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
     try {
       const updated = await updateDataSourceOwner(token, sourceId, nextOwnerId);
       setSources((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      setNotice(`已將 Source「${updated.name}」的 Owner 更換為「${updated.owner_username}」`);
+      setNotice(`Changed Owner of Source "${updated.name}" to "${updated.owner_username}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "更換 Source Owner 失敗");
+      setError(err instanceof Error ? err.message : "Failed to change Source Owner");
     } finally {
       setBusyKey(null);
     }
@@ -365,13 +370,15 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
       setSources((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
       setNewSourceName("");
       setSelected({ targetType: "source", targetId: created.id });
-      setNotice(`已建立 Source「${created.name}」（Owner: ${created.owner_username}，含全系統預設 Actions）`);
+      setNotice(
+        `Created Source "${created.name}" (Owner: ${created.owner_username}, with system-wide default Actions)`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "建立 Source 失敗");
+      setError(err instanceof Error ? err.message : "Failed to create Source");
     } finally {
       setBusyKey(null);
     }
@@ -399,13 +406,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
       );
       setNewResourceInput(null);
       setSelected({ targetType: "resource", targetId: created.id });
-      setNotice(`已建立 Resource「${created.name}」`);
+      setNotice(`Created Resource "${created.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "建立 Resource 失敗");
+      setError(err instanceof Error ? err.message : "Failed to create Resource");
     } finally {
       setBusyKey(null);
     }
@@ -442,13 +449,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
       );
       setNewDocInput(null);
       setSelected({ targetType: "document", targetId: created.id });
-      setNotice(`已建立 Document「${created.name}」`);
+      setNotice(`Created Document "${created.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "建立 Document 失敗");
+      setError(err instanceof Error ? err.message : "Failed to create Document");
     } finally {
       setBusyKey(null);
     }
@@ -464,13 +471,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
     try {
       if (selected.targetType === "source") {
         await deleteDataSource(token, selected.targetId);
-        setNotice(`已刪除 Source「${selectedContext.source.name}」`);
+        setNotice(`Deleted Source "${selectedContext.source.name}"`);
       } else if (selected.targetType === "resource") {
         await deleteDataResource(token, selected.targetId);
-        setNotice(`已刪除 Resource「${selectedContext.resource?.name ?? ""}」`);
+        setNotice(`Deleted Resource "${selectedContext.resource?.name ?? ""}"`);
       } else {
         await deleteDataDocument(token, selected.targetId);
-        setNotice(`已刪除 Document「${selectedContext.document?.name ?? ""}」`);
+        setNotice(`Deleted Document "${selectedContext.document?.name ?? ""}"`);
       }
       setConfirmDeleteNode(false);
       await loadAll();
@@ -479,7 +486,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "刪除節點失敗");
+      setError(err instanceof Error ? err.message : "Failed to delete node");
     } finally {
       setBusyKey(null);
     }
@@ -510,13 +517,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         ),
       );
       setNewActionName("");
-      setNotice(`已為 Source「${selectedContext.source.name}」新增 Action「${created.name}」`);
+      setNotice(`Added Action "${created.name}" to Source "${selectedContext.source.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "新增 Action 失敗");
+      setError(err instanceof Error ? err.message : "Failed to add Action");
     } finally {
       setBusyKey(null);
     }
@@ -539,13 +546,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         ),
       );
       await loadGrants(selected);
-      setNotice(`已移除 Action「${actionName}」`);
+      setNotice(`Removed Action "${actionName}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "移除 Action 失敗");
+      setError(err instanceof Error ? err.message : "Failed to remove Action");
     } finally {
       setBusyKey(null);
     }
@@ -577,14 +584,14 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         setGrantSubjectId("");
       }
       setNotice(
-        `已授權 ${created.action_name} 給 ${created.subject_label}${created.subject_is_external ? "（外部使用者）" : ""}`,
+        `Granted ${created.action_name} to ${created.subject_label}${created.subject_is_external ? " (external user)" : ""}`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "新增授權失敗");
+      setError(err instanceof Error ? err.message : "Failed to add grant");
     } finally {
       setBusyKey(null);
     }
@@ -601,13 +608,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
           ? { ...prev, direct_grants: prev.direct_grants.filter((g) => g.id !== grantId) }
           : prev,
       );
-      setNotice("已撤銷該筆資料授權");
+      setNotice("Data grant revoked");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "撤銷授權失敗");
+      setError(err instanceof Error ? err.message : "Failed to revoke grant");
     } finally {
       setBusyKey(null);
     }
@@ -631,22 +638,22 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">
-              全系統資料 Actions（所有 Source 預設共用）
+              System-wide Data Actions (shared by all Sources)
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               {currentUser.is_admin
-                ? "在此新增的 Action 會自動套用至所有既有與未來新建的 Source，並自動串接 SpiceDB 三層繼承鏈"
-                : "由系統管理員統一維護的全系統通用 Actions（各 Source Owner 仍可在自己的 Source 下新增自訂 Action）"}
+                ? "Actions added here are automatically applied to all existing and future Sources and wired into the SpiceDB three-level inheritance chain"
+                : "System-wide Actions maintained by system administrators (Source Owners can still add custom Actions to their own Sources)"}
             </p>
           </div>
           <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs text-indigo-200 ring-1 ring-indigo-500/20">
-            共 {globalActions.length} 項全系統 Action
+            {globalActions.length} system-wide Action(s)
           </span>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {globalActions.length === 0 ? (
-            <span className="text-xs text-slate-500">尚未設定全系統 Action</span>
+            <span className="text-xs text-slate-500">No system-wide Actions yet</span>
           ) : (
             globalActions.map((act) => {
               const isConfirming = confirmDeleteGlobalId === act.id;
@@ -663,14 +670,14 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                     onClick={() => void handleDeleteGlobalAction(act)}
                     className="rounded bg-rose-600 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500 disabled:opacity-50"
                   >
-                    {isDeleting ? "移除中..." : "確認全系統移除"}
+                    {isDeleting ? "Removing..." : "Confirm system-wide removal"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteGlobalId(null)}
                     className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
                   >
-                    取消
+                    Cancel
                   </button>
                 </span>
               ) : (
@@ -683,7 +690,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteGlobalId(act.id)}
-                      title={`從全系統移除 Action ${act.name}`}
+                      title={`Remove Action ${act.name} system-wide`}
                       className="rounded px-1 text-sky-300 hover:bg-sky-500/30 hover:text-white"
                     >
                       ×
@@ -704,7 +711,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
               type="text"
               value={newGlobalActionName}
               onChange={(e) => setNewGlobalActionName(e.target.value)}
-              placeholder="輸入要套用到全系統的 Action（例如 export, download, approve）"
+              placeholder="Enter an Action to apply system-wide (e.g. export, download, approve)"
               className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-500"
             />
             <button
@@ -712,7 +719,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
               disabled={!newGlobalActionName.trim() || busyKey === "add-global-action"}
               className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
             >
-              {busyKey === "add-global-action" ? "套用中..." : "+ 新增全系統 Action"}
+              {busyKey === "add-global-action" ? "Applying..." : "+ Add system-wide Action"}
             </button>
           </form>
         )}
@@ -723,11 +730,11 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         <aside className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="mb-3 flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-white">資料階層樹</h2>
+              <h2 className="text-sm font-semibold text-white">Data Hierarchy</h2>
               <p className="text-[11px] text-slate-400">
                 {currentUser.is_admin
                   ? "Source > Resource > Document"
-                  : "僅顯示您擔任 Owner 的 Source"}
+                  : "Showing only Sources you own"}
               </p>
             </div>
             <button
@@ -736,7 +743,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
               disabled={loading}
               className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
             >
-              重整
+              Reload
             </button>
           </div>
 
@@ -748,7 +755,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                   required
                   value={newSourceName}
                   onChange={(e) => setNewSourceName(e.target.value)}
-                  placeholder="新增 Source（如 postgres_prod）"
+                  placeholder="New Source (e.g. postgres_prod)"
                   className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
                 />
                 <button
@@ -761,7 +768,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
               </div>
               <div className="flex items-center gap-2">
                 <label htmlFor="new-source-owner" className="shrink-0 text-[11px] text-slate-400">
-                  Owner：
+                  Owner:{" "}
                 </label>
                 <select
                   id="new-source-owner"
@@ -773,7 +780,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                   {users.map((user) => (
                     <option key={user.id} value={user.id}>
                       {user.username}
-                      {user.id === currentUser.id ? "（目前登入）" : ""}
+                      {user.id === currentUser.id ? " (you)" : ""}
                     </option>
                   ))}
                 </select>
@@ -782,12 +789,12 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
           )}
 
           {loading && sources.length === 0 ? (
-            <p className="py-6 text-center text-xs text-slate-400">載入資料樹中...</p>
+            <p className="py-6 text-center text-xs text-slate-400">Loading data tree...</p>
           ) : sources.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-800 px-3 py-8 text-center text-xs text-slate-500">
               {currentUser.is_admin
-                ? "尚未建立任何 Source"
-                : "您目前尚未擔任任何資料 Source 的 Owner，請聯繫系統管理員指派"}
+                ? "No Sources yet"
+                : "You don't own any data Source yet. Ask a system administrator to assign one"}
             </p>
           ) : (
             <div className="space-y-2">
@@ -826,7 +833,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         onClick={() =>
                           setNewResourceInput(addingRes ? null : { sourceId: source.id, name: "" })
                         }
-                        title="新增 Resource"
+                        title="New Resource"
                         className="shrink-0 rounded px-1.5 py-1 text-[11px] text-sky-300 hover:bg-sky-500/15"
                       >
                         + RES
@@ -848,15 +855,17 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                               void handleCreateResource(source.id, newResourceInput.name);
                             }
                           }}
-                          placeholder="輸入 Resource 名稱"
+                          placeholder="Enter Resource name"
                           className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white outline-none focus:border-sky-500"
                         />
                         <button
                           type="button"
-                          onClick={() => void handleCreateResource(source.id, newResourceInput.name)}
+                          onClick={() =>
+                            void handleCreateResource(source.id, newResourceInput.name)
+                          }
                           className="rounded bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500"
                         >
-                          建立
+                          Create
                         </button>
                       </div>
                     )}
@@ -895,7 +904,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                       addingDoc ? null : { resourceId: resource.id, name: "" },
                                     )
                                   }
-                                  title="新增 Document"
+                                  title="New Document"
                                   className="shrink-0 rounded px-1.5 py-1 text-[11px] text-amber-300 hover:bg-amber-500/15"
                                 >
                                   + DOC
@@ -924,7 +933,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                         );
                                       }
                                     }}
-                                    placeholder="輸入 Document 名稱"
+                                    placeholder="Enter Document name"
                                     className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white outline-none focus:border-amber-500"
                                   />
                                   <button
@@ -938,7 +947,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                     }
                                     className="rounded bg-amber-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-500"
                                   >
-                                    建立
+                                    Create
                                   </button>
                                 </div>
                               )}
@@ -990,7 +999,8 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
         <div className="space-y-6">
           {!selected || !selectedContext ? (
             <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-10 text-center text-sm text-slate-400">
-              請由左側建立或點選任一 Source / Resource / Document 以管理 Actions 與資料權限。
+              Create or select a Source / Resource / Document on the left to manage its Actions and
+              data permissions.
             </section>
           ) : (
             <>
@@ -1011,7 +1021,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         <label className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
                           <span>Owner:</span>
                           <select
-                            aria-label={`變更 ${selectedContext.source.name} 的 Owner`}
+                            aria-label={`Change Owner of ${selectedContext.source.name}`}
                             value={selectedContext.source.owner_id}
                             disabled={busyKey === `owner-source:${selectedContext.source.id}`}
                             onChange={(e) =>
@@ -1052,14 +1062,14 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                             onClick={() => void handleDeleteSelectedNode()}
                             className="rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
                           >
-                            {busyKey === "delete-node" ? "刪除中..." : "確認刪除"}
+                            {busyKey === "delete-node" ? "Deleting..." : "Confirm delete"}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteNode(false)}
                             className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
                           >
-                            取消
+                            Cancel
                           </button>
                         </div>
                       ) : (
@@ -1068,7 +1078,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                           onClick={() => setConfirmDeleteNode(true)}
                           className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                         >
-                          刪除{TARGET_BADGE[selected.targetType].label}
+                          Delete {TARGET_BADGE[selected.targetType].label}
                         </button>
                       )}
                     </div>
@@ -1079,7 +1089,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                 {selected.targetType === "source" && (
                   <div className="mt-5 border-t border-slate-800 pt-5">
                     <h3 className="text-sm font-semibold text-white">
-                      Source 支援的 Actions（自動套用至底下所有 Resource 與 Document）
+                      Source Actions (automatically applied to all Resources and Documents below)
                     </h3>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {selectedContext.source.actions.map((action) => (
@@ -1093,13 +1103,13 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         >
                           <span>{action.name}</span>
                           <span className="rounded bg-slate-950/60 px-1 py-0.5 font-sans text-[10px] font-normal text-slate-300">
-                            {action.is_global ? "全系統" : "自訂"}
+                            {action.is_global ? "System" : "Custom"}
                           </span>
                           <button
                             type="button"
                             disabled={busyKey === `delete-action:${action.id}`}
                             onClick={() => void handleDeleteSourceAction(action.id, action.name)}
-                            title={`僅從此 Source 移除 Action ${action.name}`}
+                            title={`Remove Action ${action.name} from this Source only`}
                             className="rounded px-1 opacity-80 hover:bg-slate-900 hover:text-white"
                           >
                             ×
@@ -1116,7 +1126,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         type="text"
                         value={newActionName}
                         onChange={(e) => setNewActionName(e.target.value)}
-                        placeholder="新增自訂 Action（例如 export, download, mask_pii）"
+                        placeholder="Add a custom Action (e.g. export, download, mask_pii)"
                         className="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
                       />
                       <button
@@ -1124,7 +1134,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         disabled={!newActionName.trim() || busyKey === "add-action"}
                         className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                       >
-                        + 新增 Action
+                        + Add Action
                       </button>
                     </form>
                   </div>
@@ -1133,9 +1143,10 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
 
               {/* Grant creation form */}
               <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <h3 className="text-sm font-semibold text-white">新增本層資料授權</h3>
+                <h3 className="text-sm font-semibold text-white">Add Grant at This Level</h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  在目前層級（{TARGET_BADGE[selected.targetType].label}）授權後，將自動正向繼承至所有下層資產
+                  Grants at this level ({TARGET_BADGE[selected.targetType].label}) are inherited by
+                  all child assets
                 </p>
 
                 <form
@@ -1143,7 +1154,10 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                   className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_1.2fr_auto] sm:items-end"
                 >
                   <div>
-                    <label htmlFor="grant-action" className="block text-xs font-medium text-slate-300">
+                    <label
+                      htmlFor="grant-action"
+                      className="block text-xs font-medium text-slate-300"
+                    >
                       Action
                     </label>
                     <select
@@ -1166,7 +1180,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                       htmlFor="grant-subject-type"
                       className="block text-xs font-medium text-slate-300"
                     >
-                      對象類型
+                      Subject type
                     </label>
                     <select
                       id="grant-subject-type"
@@ -1177,7 +1191,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                       <option value="group">Group</option>
                       <option value="user">User</option>
                       <option value="app">APP</option>
-                      <option value="public">所有人可用 (user:*)</option>
+                      <option value="public">Everyone (user:*)</option>
                     </select>
                   </div>
 
@@ -1186,11 +1200,11 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                       htmlFor="grant-subject-id"
                       className="block text-xs font-medium text-slate-300"
                     >
-                      授權對象
+                      Subject
                     </label>
                     {grantSubjectType === "public" ? (
                       <div className="mt-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-sm text-sky-200">
-                        所有使用者 (user:*)
+                        All users (user:*)
                       </div>
                     ) : grantSubjectType === "group" ? (
                       <select
@@ -1201,7 +1215,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
                       >
                         {groups.length === 0 ? (
-                          <option value="">尚未建立 Group</option>
+                          <option value="">No Groups yet</option>
                         ) : (
                           groups.map((group) => (
                             <option key={group.id} value={group.id}>
@@ -1219,7 +1233,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                         className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
                       >
                         {apps.length === 0 ? (
-                          <option value="">尚未建立 APP</option>
+                          <option value="">No APPs yet</option>
                         ) : (
                           apps.map((appItem) => (
                             <option key={appItem.id} value={appItem.id}>
@@ -1236,8 +1250,8 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                           value={grantSubjectId}
                           onChange={setGrantSubjectId}
                           onUnauthorized={onUnauthorized}
-                          placeholder="搜尋平台帳號，或輸入外部 User ID / Email"
-                          actionLabel="授權給外部使用者"
+                          placeholder="Search platform accounts, or enter an external User ID / Email"
+                          actionLabel="Grant to external user"
                         />
                       </div>
                     )}
@@ -1252,35 +1266,41 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                     }
                     className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                   >
-                    {busyKey === "create-grant" ? "授權中..." : "新增授權"}
+                    {busyKey === "create-grant" ? "Granting..." : "Add grant"}
                   </button>
                 </form>
 
                 {/* Direct Grants table */}
                 <div className="mt-6">
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    本層直接授權（{grantsData?.direct_grants.length ?? 0}）
+                    Direct grants at this level ({grantsData?.direct_grants.length ?? 0})
                   </h4>
                   <div className="overflow-x-auto rounded-xl border border-slate-800">
                     <table className="w-full border-collapse text-left text-sm">
                       <thead>
                         <tr className="border-b border-slate-800 bg-slate-950/70 text-xs text-slate-400">
                           <th className="px-4 py-2.5 font-medium">Action</th>
-                          <th className="px-4 py-2.5 font-medium">授權對象</th>
-                          <th className="px-4 py-2.5 text-right font-medium">操作</th>
+                          <th className="px-4 py-2.5 font-medium">Subject</th>
+                          <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/80">
                         {loadingGrants ? (
                           <tr>
-                            <td colSpan={3} className="px-4 py-6 text-center text-xs text-slate-400">
-                              載入授權清單中...
+                            <td
+                              colSpan={3}
+                              className="px-4 py-6 text-center text-xs text-slate-400"
+                            >
+                              Loading grants...
                             </td>
                           </tr>
                         ) : !grantsData || grantsData.direct_grants.length === 0 ? (
                           <tr>
-                            <td colSpan={3} className="px-4 py-6 text-center text-xs text-slate-500">
-                              本層尚無直接授權規則
+                            <td
+                              colSpan={3}
+                              className="px-4 py-6 text-center text-xs text-slate-500"
+                            >
+                              No direct grants at this level
                             </td>
                           </tr>
                         ) : (
@@ -1303,7 +1323,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                   onClick={() => void handleDeleteGrant(grant.id)}
                                   className="rounded border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
                                 >
-                                  撤銷
+                                  Revoke
                                 </button>
                               </td>
                             </tr>
@@ -1318,15 +1338,16 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                 {selected.targetType !== "source" && (
                   <div className="mt-6">
                     <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      繼承自上層的授權（{grantsData?.inherited_grants.length ?? 0}）
+                      Grants inherited from parent levels (
+                      {grantsData?.inherited_grants.length ?? 0})
                     </h4>
                     <div className="overflow-x-auto rounded-xl border border-slate-800">
                       <table className="w-full border-collapse text-left text-sm">
                         <thead>
                           <tr className="border-b border-slate-800 bg-slate-950/70 text-xs text-slate-400">
                             <th className="px-4 py-2.5 font-medium">Action</th>
-                            <th className="px-4 py-2.5 font-medium">授權對象</th>
-                            <th className="px-4 py-2.5 font-medium">繼承來源層級</th>
+                            <th className="px-4 py-2.5 font-medium">Subject</th>
+                            <th className="px-4 py-2.5 font-medium">Inherited from</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80">
@@ -1336,7 +1357,7 @@ export function DataManagement({ token, currentUser, onUnauthorized }: DataManag
                                 colSpan={3}
                                 className="px-4 py-5 text-center text-xs text-slate-500"
                               >
-                                上層尚無任何繼承授權
+                                No inherited grants from parent levels
                               </td>
                             </tr>
                           ) : (

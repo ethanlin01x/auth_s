@@ -35,7 +35,7 @@ function formatDateTime(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString("zh-TW", {
+  return date.toLocaleString("en-US", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -86,7 +86,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "無法載入 APP 清單");
+      setListError(err instanceof Error ? err.message : "Failed to load APPs");
     } finally {
       setLoading(false);
     }
@@ -106,13 +106,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       const created = await createApp(token, newName.trim(), ownerId);
       setApps((prev) => [...prev, created]);
       setNewName("");
-      setNotice(`已建立 APP「${created.name}」（Owner: ${created.owner_username}）`);
+      setNotice(`Created APP "${created.name}" (Owner: ${created.owner_username})`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setFormError(err instanceof Error ? err.message : "建立 APP 失敗");
+      setFormError(err instanceof Error ? err.message : "Failed to create APP");
     } finally {
       setCreating(false);
     }
@@ -129,13 +129,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
     try {
       const updated = await updateAppOwner(token, appItem.id, nextOwnerId);
       setApps((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-      setNotice(`已將 APP「${updated.name}」的 Owner 更換為「${updated.owner_username}」`);
+      setNotice(`Changed Owner of APP "${updated.name}" to "${updated.owner_username}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "更換 APP Owner 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to change APP Owner");
     } finally {
       setBusyKey(null);
     }
@@ -150,13 +150,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       await deleteApp(token, target.id);
       setApps((prev) => prev.filter((item) => item.id !== target.id));
       setConfirmDeleteId(null);
-      setNotice(`已刪除 APP「${target.name}」`);
+      setNotice(`Deleted APP "${target.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "刪除 APP 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to delete APP");
     } finally {
       setBusyKey(null);
     }
@@ -184,13 +184,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
         ),
       );
       setActionInputByApp((prev) => ({ ...prev, [appItem.id]: "" }));
-      setNotice(`已為 APP「${appItem.name}」新增 Action「${created.name}」`);
+      setNotice(`Added Action "${created.name}" to APP "${appItem.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "新增 Action 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to add Action");
     } finally {
       setBusyKey(null);
     }
@@ -210,13 +210,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
             : item,
         ),
       );
-      setNotice(`已移除 APP「${appItem.name}」的 Action「${action.name}」`);
+      setNotice(`Removed Action "${action.name}" from APP "${appItem.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "移除 Action 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to remove Action");
     } finally {
       setBusyKey(null);
     }
@@ -243,13 +243,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
         ),
       );
       const groupName = groups.find((g) => g.id === groupId)?.name ?? groupId;
-      setNotice(`已將 Group「${groupName}」綁定至 ${appItem.name} / ${action.name}`);
+      setNotice(`Bound Group "${groupName}" to ${appItem.name} / ${action.name}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "綁定 Group 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to bind Group");
     } finally {
       setBusyKey(null);
     }
@@ -281,13 +281,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
             : item,
         ),
       );
-      setNotice(`已解除 Group「${groupName}」在 ${appItem.name} / ${action.name} 的權限`);
+      setNotice(`Unbound Group "${groupName}" from ${appItem.name} / ${action.name}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "解除綁定 Group 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to unbind Group");
     } finally {
       setBusyKey(null);
     }
@@ -313,15 +313,15 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       );
       setNotice(
         nextValue
-          ? `已將 ${appItem.name} / ${action.name} 設為「所有人可用 (user:*)」`
-          : `已取消 ${appItem.name} / ${action.name} 的「所有人可用」設定`,
+          ? `Made ${appItem.name} / ${action.name} available to "Everyone (user:*)"`
+          : `Removed "Everyone" access from ${appItem.name} / ${action.name}`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "更新公開設定失敗");
+      setListError(err instanceof Error ? err.message : "Failed to update public access");
     } finally {
       setBusyKey(null);
     }
@@ -332,9 +332,10 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       {currentUser.is_admin && (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
           <div className="mb-4">
-            <h2 className="text-base font-semibold text-white">新增 APP</h2>
+            <h2 className="text-base font-semibold text-white">New APP</h2>
             <p className="mt-1 text-xs text-slate-400">
-              註冊受資料平台 PDP 納管的應用程式並指派 Owner（僅 Admin 可建立或刪除 APP）
+              Register an application managed by the data platform PDP and assign an Owner (only
+              Admins can create or delete APPs)
             </p>
           </div>
 
@@ -344,7 +345,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
           >
             <div>
               <label htmlFor="app-name" className="block text-xs font-medium text-slate-300">
-                APP 名稱
+                APP name
               </label>
               <input
                 id="app-name"
@@ -354,7 +355,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                 maxLength={100}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="例如 analytics-bi"
+                placeholder="e.g. analytics-bi"
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
@@ -373,7 +374,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                 {users.map((user) => (
                   <option key={user.id} value={user.id}>
                     {user.username}
-                    {user.id === currentUser.id ? "（目前登入）" : ""}
+                    {user.id === currentUser.id ? " (you)" : ""}
                   </option>
                 ))}
               </select>
@@ -384,7 +385,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
               disabled={creating || users.length === 0}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {creating ? "建立中..." : "建立 APP"}
+              {creating ? "Creating..." : "Create APP"}
             </button>
           </form>
 
@@ -405,11 +406,11 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-white">APP 清單與 Action 權限設定</h2>
+            <h2 className="text-base font-semibold text-white">APPs & Action Permissions</h2>
             <p className="mt-1 text-xs text-slate-400">
               {currentUser.is_admin
-                ? `共 ${apps.length} 個 APP；可為每個 APP 定義支援的 Action 並綁定授權 Group`
-                : `僅顯示您擔任 Owner 的 APP（共 ${apps.length} 個）；可管理支援的 Action 與授權 Group`}
+                ? `${apps.length} APP(s) in total; define supported Actions for each APP and bind authorized Groups`
+                : `Showing only APPs you own (${apps.length}); manage supported Actions and authorized Groups`}
             </p>
           </div>
           <button
@@ -418,7 +419,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
             disabled={loading}
             className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
           >
-            {loading ? "載入中..." : "重新整理"}
+            {loading ? "Loading..." : "Refresh"}
           </button>
         </div>
 
@@ -430,13 +431,13 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
 
         {loading && apps.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-950/30 px-4 py-8 text-center text-sm text-slate-400">
-            載入 APP 清單中...
+            Loading APPs...
           </div>
         ) : apps.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-950/30 px-4 py-8 text-center text-sm text-slate-400">
             {currentUser.is_admin
-              ? "尚未建立任何 APP，請從上方表單新增"
-              : "您目前尚未擔任任何 APP 的 Owner，請聯繫系統管理員指派"}
+              ? "No APPs yet. Create one using the form above"
+              : "You don't own any APP yet. Ask a system administrator to assign one"}
           </div>
         ) : (
           <div className="space-y-4">
@@ -460,7 +461,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                           <label className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
                             <span>Owner:</span>
                             <select
-                              aria-label={`變更 ${appItem.name} 的 Owner`}
+                              aria-label={`Change Owner of ${appItem.name}`}
                               value={appItem.owner_id}
                               disabled={busyKey === `owner-app:${appItem.id}`}
                               onChange={(e) => void handleChangeAppOwner(appItem, e.target.value)}
@@ -479,11 +480,11 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                           </span>
                         )}
                         <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs text-indigo-300 ring-1 ring-indigo-500/20">
-                          {appItem.actions.length} 個 Actions
+                          {appItem.actions.length} Action(s)
                         </span>
                       </div>
                       <p className="mt-1 font-mono text-[11px] text-slate-500">
-                        {appItem.id} · 建立於 {formatDateTime(appItem.created_at)}
+                        {appItem.id} · Created {formatDateTime(appItem.created_at)}
                       </p>
                     </div>
 
@@ -497,7 +498,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                               onClick={() => void handleDeleteApp(appItem)}
                               className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-500 disabled:opacity-50"
                             >
-                              {isDeletingApp ? "刪除中..." : "確認刪除"}
+                              {isDeletingApp ? "Deleting..." : "Confirm delete"}
                             </button>
                             <button
                               type="button"
@@ -505,7 +506,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                               onClick={() => setConfirmDeleteId(null)}
                               className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
                             >
-                              取消
+                              Cancel
                             </button>
                           </div>
                         ) : (
@@ -514,7 +515,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                             onClick={() => setConfirmDeleteId(appItem.id)}
                             className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
                           >
-                            刪除 APP
+                            Delete APP
                           </button>
                         )}
                       </div>
@@ -526,7 +527,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
-                        aria-label={`為 ${appItem.name} 新增 Action`}
+                        aria-label={`Add Action to ${appItem.name}`}
                         value={customActionInput}
                         onChange={(e) =>
                           setActionInputByApp((prev) => ({
@@ -540,22 +541,25 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                             void handleAddAction(appItem, customActionInput);
                           }
                         }}
-                        placeholder="輸入自訂 Action（例如 read, write, submit, management）"
+                        placeholder="Enter a custom Action (e.g. read, write, submit, management)"
                         className="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
                       />
                       <button
                         type="button"
-                        disabled={!customActionInput.trim() || busyKey?.startsWith(`add-action:${appItem.id}:`)}
+                        disabled={
+                          !customActionInput.trim() ||
+                          busyKey?.startsWith(`add-action:${appItem.id}:`)
+                        }
                         onClick={() => void handleAddAction(appItem, customActionInput)}
                         className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
                       >
-                        + 新增 Action
+                        + Add Action
                       </button>
                     </div>
 
                     {availablePresets.length > 0 && (
                       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-slate-500">常用快速新增：</span>
+                        <span className="text-[11px] text-slate-500">Quick add: </span>
                         {availablePresets.map((preset) => (
                           <button
                             key={preset}
@@ -575,7 +579,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                   <div className="mt-4">
                     {appItem.actions.length === 0 ? (
                       <p className="text-xs text-slate-500">
-                        此 APP 尚未設定支援的 Action，請由上方新增。
+                        This APP has no supported Actions yet. Add one above.
                       </p>
                     ) : (
                       <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800">
@@ -599,7 +603,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                   type="button"
                                   disabled={isTogglingPublic}
                                   onClick={() => void handleTogglePublic(appItem, action)}
-                                  title="切換是否透過 SpiceDB user:* 讓所有使用者預設皆可使用此 Action"
+                                  title="Toggle whether all users can use this Action by default via SpiceDB user:*"
                                   className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition disabled:opacity-50 ${
                                     action.is_public
                                       ? "border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
@@ -607,10 +611,10 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                   }`}
                                 >
                                   {isTogglingPublic
-                                    ? "更新中..."
+                                    ? "Updating..."
                                     : action.is_public
-                                      ? "所有人可用 (user:*)"
-                                      : "設為所有人可用"}
+                                      ? "Everyone (user:*)"
+                                      : "Make available to everyone"}
                                 </button>
 
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -634,7 +638,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                               group.name,
                                             )
                                           }
-                                          title={`解除 ${group.name} 的 ${action.name} 權限`}
+                                          title={`Unbind ${action.name} from ${group.name}`}
                                           className="rounded-full px-1 text-emerald-300 transition hover:bg-emerald-500/30 hover:text-white disabled:opacity-50"
                                         >
                                           ×
@@ -645,7 +649,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
 
                                   {availableGroups.length > 0 ? (
                                     <select
-                                      aria-label={`為 ${appItem.name} 的 ${action.name} 綁定 Group`}
+                                      aria-label={`Bind a Group to ${action.name} of ${appItem.name}`}
                                       value=""
                                       disabled={busyKey?.startsWith(`bind:${action.id}:`) ?? false}
                                       onChange={(e) =>
@@ -653,7 +657,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                       }
                                       className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs text-slate-300 outline-none transition hover:border-emerald-500 focus:border-emerald-500"
                                     >
-                                      <option value="">+ 綁定 Group</option>
+                                      <option value="">+ Bind Group</option>
                                       {availableGroups.map((group) => (
                                         <option key={group.id} value={group.id}>
                                           {group.name}
@@ -662,7 +666,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                     </select>
                                   ) : action.groups.length === 0 ? (
                                     <span className="text-xs text-slate-500">
-                                      尚未建立 Group（請先至「群組設定」建立）
+                                      No Groups yet (create one under "Groups" first)
                                     </span>
                                   ) : null}
                                 </div>
@@ -674,7 +678,7 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                                 onClick={() => void handleDeleteAction(appItem, action)}
                                 className="rounded px-2 py-0.5 text-xs text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-50"
                               >
-                                {isDeletingAction ? "移除中..." : "移除 Action"}
+                                {isDeletingAction ? "Removing..." : "Remove Action"}
                               </button>
                             </div>
                           );

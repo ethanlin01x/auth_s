@@ -76,7 +76,7 @@ async def create_group(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Group「{payload.name}」已存在",
+            detail=f"Group '{payload.name}' already exists",
         )
 
     group = Group(name=payload.name)
@@ -87,7 +87,7 @@ async def create_group(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Group「{payload.name}」已存在",
+            detail=f"Group '{payload.name}' already exists",
         ) from exc
 
     await db.refresh(group)
@@ -110,7 +110,7 @@ async def delete_group(
     if group is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到該 Group",
+            detail="Group not found",
         )
 
     await db.execute(
@@ -149,7 +149,7 @@ async def add_group_member(
     if group is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到該 Group",
+            detail="Group not found",
         )
 
     user: User | None = None
@@ -160,7 +160,7 @@ async def add_group_member(
         if user is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="找不到該使用者",
+                detail="User not found",
             )
     else:
         assert payload.user is not None
@@ -188,7 +188,7 @@ async def add_group_member(
         if existing is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"使用者「{user.username}」已在 Group「{group.name}」中",
+                detail=f"User '{user.username}' is already in Group '{group.name}'",
             )
 
         db.add(GroupMember(group_id=group_id, user_id=user.id))
@@ -198,7 +198,7 @@ async def add_group_member(
             await db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"使用者「{user.username}」已在 Group「{group.name}」中",
+                detail=f"User '{user.username}' is already in Group '{group.name}'",
             ) from exc
 
         await touch_relationship(
@@ -220,7 +220,7 @@ async def add_group_member(
         if existing_ext is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"外部使用者「{external_identifier}」已在 Group「{group.name}」中",
+                detail=f"External user '{external_identifier}' is already in Group '{group.name}'",
             )
 
         db.add(GroupExternalMember(group_id=group_id, user_identifier=external_identifier))
@@ -230,7 +230,7 @@ async def add_group_member(
             await db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"外部使用者「{external_identifier}」已在 Group「{group.name}」中",
+                detail=f"External user '{external_identifier}' is already in Group '{group.name}'",
             ) from exc
 
         await touch_relationship(
@@ -312,7 +312,7 @@ async def remove_group_member_by_identifier(
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail="該使用者不屬於此 Group",
+        detail="This user does not belong to this Group",
     )
 
 
@@ -333,7 +333,7 @@ async def remove_group_member(
     if membership is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="該使用者不屬於此 Group",
+            detail="This user does not belong to this Group",
         )
 
     await db.delete(membership)

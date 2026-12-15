@@ -164,7 +164,7 @@ export function DataObjectPermissionTester({
           return;
         }
         setObjectResult(null);
-        setError(err instanceof Error ? err.message : "查詢 Object 權限失敗");
+        setError(err instanceof Error ? err.message : "Failed to query Object permissions");
       } finally {
         setQuerying(false);
       }
@@ -219,7 +219,7 @@ export function DataObjectPermissionTester({
         return;
       }
       setCheckResult(null);
-      setCheckError(err instanceof Error ? err.message : "呼叫 Check API 失敗");
+      setCheckError(err instanceof Error ? err.message : "Check API call failed");
     } finally {
       setCheckingAction(false);
     }
@@ -259,11 +259,13 @@ export function DataObjectPermissionTester({
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4">
-          <h2 className="text-base font-semibold text-white">單一 Object 權限查詢與 Check API 測試</h2>
+          <h2 className="text-base font-semibold text-white">
+            Single Object Permission Lookup & Check API Test
+          </h2>
           <p className="mt-1 text-xs text-slate-400">
-            指定單一資料 Object（Source / Resource / Document），查詢 User、APP 或{" "}
-            <code className="text-slate-300">User ∩ APP</code> 在該 Object 上有哪些可操作權限（User 留空即為{" "}
-            <code className="text-slate-300">APP Only</code> 模式）
+            Pick a single data Object (Source / Resource / Document) and look up which operations a
+            User, APP, or <code className="text-slate-300">User ∩ APP</code> can perform on it
+            (leave User blank for <code className="text-slate-300">APP Only</code> mode)
           </p>
         </div>
 
@@ -286,7 +288,7 @@ export function DataObjectPermissionTester({
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
               >
                 {sourceOptions.length === 0 ? (
-                  <option value="">尚未建立任何 Source</option>
+                  <option value="">No Sources yet</option>
                 ) : (
                   sourceOptions.map((src) => (
                     <option key={src.id} value={src.id}>
@@ -299,7 +301,7 @@ export function DataObjectPermissionTester({
 
             <div>
               <label htmlFor="obj-resource" className="block text-xs font-medium text-slate-300">
-                2. Target Resource（選填）
+                2. Target Resource (optional)
               </label>
               <select
                 id="obj-resource"
@@ -311,7 +313,7 @@ export function DataObjectPermissionTester({
                 disabled={!currentSource || currentSource.resources.length === 0}
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
               >
-                <option value="">（查 Source Object 本身）</option>
+                <option value="">(Source Object itself)</option>
                 {(currentSource?.resources ?? []).map((res) => (
                   <option key={res.id} value={res.id}>
                     {res.name}
@@ -322,7 +324,7 @@ export function DataObjectPermissionTester({
 
             <div>
               <label htmlFor="obj-document" className="block text-xs font-medium text-slate-300">
-                3. Target Document（選填）
+                3. Target Document (optional)
               </label>
               <select
                 id="obj-document"
@@ -331,7 +333,7 @@ export function DataObjectPermissionTester({
                 disabled={!currentResource || currentResource.documents.length === 0}
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
               >
-                <option value="">（查 Resource Object 本身）</option>
+                <option value="">(Resource Object itself)</option>
                 {(currentResource?.documents ?? []).map((doc) => (
                   <option key={doc.id} value={doc.id}>
                     {doc.name}
@@ -345,7 +347,7 @@ export function DataObjectPermissionTester({
           <div className="grid gap-3 sm:grid-cols-[1.3fr_1fr_auto] sm:items-end">
             <div ref={comboboxRef} className="relative">
               <label htmlFor="obj-user" className="block text-xs font-medium text-slate-300">
-                使用者（選填；留空＋選 APP 即為 APP Only 模式）
+                User (optional; leave blank and pick an APP for APP Only mode)
               </label>
               <div className="relative mt-1.5">
                 <input
@@ -358,13 +360,13 @@ export function DataObjectPermissionTester({
                     setUserInput(e.target.value);
                     setDropdownOpen(true);
                   }}
-                  placeholder="模糊搜尋帳號、輸入外部 User，或留空以 APP Only 查詢"
+                  placeholder="Search accounts, enter an external User, or leave blank for an APP Only query"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-8 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                 />
                 {userInput && (
                   <button
                     type="button"
-                    aria-label="清除使用者"
+                    aria-label="Clear user"
                     onClick={() => {
                       setUserInput("");
                       setActiveQueryUser("");
@@ -380,13 +382,13 @@ export function DataObjectPermissionTester({
               {dropdownOpen && (
                 <div className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
                   {searchingUsers ? (
-                    <div className="px-3.5 py-3 text-xs text-slate-400">搜尋使用者中...</div>
+                    <div className="px-3.5 py-3 text-xs text-slate-400">Searching users...</div>
                   ) : (
                     <>
                       {suggestions.length > 0 ? (
                         <div className="py-1">
                           <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                            平台使用者
+                            Platform user
                           </p>
                           {suggestions.map((user) => (
                             <button
@@ -406,7 +408,7 @@ export function DataObjectPermissionTester({
                         </div>
                       ) : (
                         <div className="px-3.5 py-2.5 text-xs text-slate-500">
-                          找不到相符的平台使用者
+                          No matching platform users
                         </div>
                       )}
 
@@ -418,7 +420,7 @@ export function DataObjectPermissionTester({
                             className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
                           >
                             <span>
-                              以外部使用者查詢：
+                              Query as external user:
                               <strong className="ml-1 font-mono text-white">{trimmedInput}</strong>
                             </span>
                             <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
@@ -435,7 +437,7 @@ export function DataObjectPermissionTester({
 
             <div>
               <label htmlFor="obj-app" className="block text-xs font-medium text-slate-300">
-                透過 APP（選填；與 User 並存時為交集）
+                Via APP (optional; intersected with User when both are set)
               </label>
               <select
                 id="obj-app"
@@ -443,7 +445,7 @@ export function DataObjectPermissionTester({
                 onChange={(e) => setSelectedAppId(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-fuchsia-500"
               >
-                <option value="">（不限 APP，僅查 User）</option>
+                <option value="">(Any APP — User only)</option>
                 {appOptions.map((appItem) => (
                   <option key={appItem.id} value={appItem.id}>
                     {appItem.name}
@@ -457,7 +459,7 @@ export function DataObjectPermissionTester({
               disabled={querying || !canQuery}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {querying ? "查詢中..." : "查詢此 Object 權限"}
+              {querying ? "Querying..." : "Query Object permissions"}
             </button>
           </div>
         </form>
@@ -471,11 +473,11 @@ export function DataObjectPermissionTester({
 
       {sourceOptions.length === 0 ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
-          尚未建立任何資料 Source，請先至「資料權限」建立資料階層。
+          No data Sources yet. Create the data hierarchy under "Data Permissions" first.
         </section>
       ) : !canQuery ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
-          請至少輸入一位使用者或選擇一個 APP 以查詢此 Object 的可操作權限。
+          Enter a user or select an APP to query the allowed operations on this Object.
         </section>
       ) : objectResult ? (
         <>
@@ -487,12 +489,10 @@ export function DataObjectPermissionTester({
                   <span className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">
                     {LEVEL_LABEL[objectResult.target.target_type]}
                   </span>
-                  <h3 className="text-base font-semibold text-white">
-                    {objectResult.target.path}
-                  </h3>
+                  <h3 className="text-base font-semibold text-white">{objectResult.target.path}</h3>
                   {objectResult.mode === "intersection" && (
                     <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/30">
-                      交集 (User ∩ APP)
+                      Intersection (User ∩ APP)
                     </span>
                   )}
                   {objectResult.mode === "app_only" && (
@@ -517,7 +517,7 @@ export function DataObjectPermissionTester({
               </div>
 
               <div className="text-right">
-                <p className="text-xs text-slate-400">可操作 Actions</p>
+                <p className="text-xs text-slate-400">Allowed Actions</p>
                 <div className="mt-1.5 flex flex-wrap justify-end gap-1.5">
                   {objectResult.allowed_actions.length > 0 ? (
                     objectResult.allowed_actions.map((name) => (
@@ -530,7 +530,7 @@ export function DataObjectPermissionTester({
                     ))
                   ) : (
                     <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs text-slate-400">
-                      無任何可操作權限
+                      No allowed operations
                     </span>
                   )}
                 </div>
@@ -542,8 +542,8 @@ export function DataObjectPermissionTester({
                 <thead>
                   <tr className="border-b border-slate-800 bg-slate-950/70 text-xs uppercase tracking-wider text-slate-400">
                     <th className="px-4 py-3 font-medium">Action</th>
-                    <th className="px-4 py-3 font-medium">最終判定</th>
-                    <th className="px-4 py-3 font-medium">授權與繼承來源</th>
+                    <th className="px-4 py-3 font-medium">Final decision</th>
+                    <th className="px-4 py-3 font-medium">Grant & inheritance source</th>
                     <th className="px-4 py-3 text-right font-medium">Check API</th>
                   </tr>
                 </thead>
@@ -551,7 +551,7 @@ export function DataObjectPermissionTester({
                   {objectResult.actions.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                        此 Source 尚未定義任何 Action
+                        This Source has no Actions defined
                       </td>
                     </tr>
                   ) : (
@@ -576,7 +576,7 @@ export function DataObjectPermissionTester({
                                     item.allowed ? "bg-emerald-400" : "bg-slate-500"
                                   }`}
                                 />
-                                {item.allowed ? "允許 (Allow)" : "拒絕 (Deny)"}
+                                {item.allowed ? "Allow" : "Deny"}
                               </span>
                               {objectResult.mode === "intersection" && (
                                 <span className="text-[11px] text-slate-400">
@@ -624,7 +624,7 @@ export function DataObjectPermissionTester({
                               onClick={() => void handleRunCheckApi(item.name)}
                               className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white disabled:opacity-50"
                             >
-                              測試 Check
+                              Test Check
                             </button>
                           </td>
                         </tr>
@@ -640,17 +640,19 @@ export function DataObjectPermissionTester({
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <div className="mb-3">
               <h3 className="text-sm font-semibold text-white">
-                單一 Action Check API 測試（<code className="text-indigo-300">POST /api/v1/pdp/data/check</code>）
+                Single Action Check API Test (
+                <code className="text-indigo-300">POST /api/v1/pdp/data/check</code>)
               </h3>
               <p className="mt-1 text-xs text-slate-400">
-                可直接輸入任意 Action 名稱（含未定義的 Action）實測外部系統呼叫 Check API 的判定結果與原始 JSON
+                Enter any Action name (including undefined ones) to see the decision and raw JSON an
+                external system would get from the Check API
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
-                aria-label="要測試的 Action 名稱"
+                aria-label="Action name to test"
                 value={checkActionInput}
                 onChange={(e) => setCheckActionInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -659,7 +661,7 @@ export function DataObjectPermissionTester({
                     void handleRunCheckApi();
                   }
                 }}
-                placeholder="輸入 Action（例如 select, insert, export）"
+                placeholder="Enter an Action (e.g. select, insert, export)"
                 className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
               />
               <button
@@ -668,7 +670,7 @@ export function DataObjectPermissionTester({
                 onClick={() => void handleRunCheckApi()}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
               >
-                {checkingAction ? "呼叫中..." : "呼叫 Check API"}
+                {checkingAction ? "Calling..." : "Call Check API"}
               </button>
             </div>
 
@@ -711,7 +713,7 @@ export function DataObjectPermissionTester({
                   </pre>
                 ) : (
                   <p className="py-6 text-center text-xs text-slate-500">
-                    點擊「呼叫 Check API」或上方表格中的「測試 Check」查看即時回應
+                    Click "Call Check API" or "Test Check" in the table above to see a live response
                   </p>
                 )}
               </div>

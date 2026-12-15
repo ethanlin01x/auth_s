@@ -420,11 +420,7 @@ export function createUser(
   );
 }
 
-export function updateUserAdmin(
-  token: string,
-  userId: string,
-  isAdmin: boolean,
-): Promise<User> {
+export function updateUserAdmin(token: string, userId: string, isAdmin: boolean): Promise<User> {
   return requestJson<User>(
     `/api/v1/users/${userId}`,
     {
@@ -506,7 +502,11 @@ export function updateAppAction(
 }
 
 export function deleteAppAction(token: string, appId: string, actionId: string): Promise<void> {
-  return requestJson<void>(`/api/v1/apps/${appId}/actions/${actionId}`, { method: "DELETE" }, token);
+  return requestJson<void>(
+    `/api/v1/apps/${appId}/actions/${actionId}`,
+    { method: "DELETE" },
+    token,
+  );
 }
 
 export function bindGroupToAction(
@@ -562,11 +562,7 @@ export function createAppApiKey(
 }
 
 export function revokeAppApiKey(token: string, appId: string, keyId: string): Promise<void> {
-  return requestJson<void>(
-    `/api/v1/apps/${appId}/api-keys/${keyId}`,
-    { method: "DELETE" },
-    token,
-  );
+  return requestJson<void>(`/api/v1/apps/${appId}/api-keys/${keyId}`, { method: "DELETE" }, token);
 }
 
 export function fetchUserAppPermissions(
@@ -583,13 +579,14 @@ export function fetchUserAppPermissions(
 }
 
 export function listGlobalDataActions(token: string): Promise<GlobalDataActionItem[]> {
-  return requestJson<GlobalDataActionItem[]>("/api/v1/data/global-actions", { method: "GET" }, token);
+  return requestJson<GlobalDataActionItem[]>(
+    "/api/v1/data/global-actions",
+    { method: "GET" },
+    token,
+  );
 }
 
-export function createGlobalDataAction(
-  token: string,
-  name: string,
-): Promise<GlobalDataActionItem> {
+export function createGlobalDataAction(token: string, name: string): Promise<GlobalDataActionItem> {
   return requestJson<GlobalDataActionItem>(
     "/api/v1/data/global-actions",
     {
@@ -745,7 +742,11 @@ export function deleteDataGrant(token: string, grantId: string): Promise<void> {
 }
 
 export function listAppDataGrants(token: string, appId: string): Promise<DataGrantItem[]> {
-  return requestJson<DataGrantItem[]>(`/api/v1/data/grants/by-app/${appId}`, { method: "GET" }, token);
+  return requestJson<DataGrantItem[]>(
+    `/api/v1/data/grants/by-app/${appId}`,
+    { method: "GET" },
+    token,
+  );
 }
 
 export function fetchUserDataPermissions(

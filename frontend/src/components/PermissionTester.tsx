@@ -20,16 +20,13 @@ interface PermissionTesterProps {
 type TesterTab = "app" | "data-object" | "data-list";
 
 const TAB_DESCRIPTIONS: Record<TesterTab, string> = {
-  app: "查詢使用者在指定 APP 擁有哪些功能 Action",
-  "data-object": "查詢對單一 Source / Resource / Document 可執行的 Actions 與 Check API 測試",
-  "data-list": "透過 SpiceDB LookupResources 一次盤點可存取的所有資料資產",
+  app: "Look up which feature Actions a user has in a given APP",
+  "data-object":
+    "Look up Actions allowed on a single Source / Resource / Document and test the Check API",
+  "data-list": "Inventory all accessible data assets at once via SpiceDB LookupResources",
 };
 
-export function PermissionTester({
-  token,
-  currentUser,
-  onUnauthorized,
-}: PermissionTesterProps) {
+export function PermissionTester({ token, currentUser, onUnauthorized }: PermissionTesterProps) {
   const [activeTab, setActiveTab] = useState<TesterTab>("data-object");
   const [appOptions, setAppOptions] = useState<AppItem[]>([]);
   const [sourceOptions, setSourceOptions] = useState<DataSourceItem[]>([]);
@@ -40,10 +37,7 @@ export function PermissionTester({
     setLoadingOptions(true);
     setError(null);
     try {
-      const [appsData, sourcesData] = await Promise.all([
-        listApps(token),
-        listDataSources(token),
-      ]);
+      const [appsData, sourcesData] = await Promise.all([listApps(token), listDataSources(token)]);
       setAppOptions(appsData);
       setSourceOptions(sourcesData);
     } catch (err) {
@@ -51,7 +45,7 @@ export function PermissionTester({
         onUnauthorized();
         return;
       }
-      setError(err instanceof Error ? err.message : "無法載入 APP 與資料清單");
+      setError(err instanceof Error ? err.message : "Failed to load APPs and data");
     } finally {
       setLoadingOptions(false);
     }
@@ -74,7 +68,7 @@ export function PermissionTester({
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
-            APP 功能權限
+            APP Feature Permissions
           </button>
           <button
             type="button"
@@ -85,7 +79,7 @@ export function PermissionTester({
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
-            資料權限（單一 Object / Check）
+            Data Permissions (Single Object / Check)
           </button>
           <button
             type="button"
@@ -96,7 +90,7 @@ export function PermissionTester({
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
-            資料權限（可存取清單 List）
+            Data Permissions (Accessible List)
           </button>
         </div>
 
@@ -108,15 +102,15 @@ export function PermissionTester({
             onClick={() => void loadSharedOptions()}
             className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
           >
-            {loadingOptions ? "同步中..." : "重整選項"}
+            {loadingOptions ? "Syncing..." : "Reload options"}
           </button>
         </div>
       </div>
 
       {!currentUser.is_admin && (
         <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
-          目前以 Owner 身分檢視：權限測試僅開放查詢您擔任 Owner 的 APP（{appOptions.length} 個）與資料 Source（
-          {sourceOptions.length} 個）。
+          Viewing as Owner: permission testing is limited to APPs ({appOptions.length}) and data
+          Sources ({sourceOptions.length}) that you own.
         </div>
       )}
 

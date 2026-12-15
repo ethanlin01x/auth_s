@@ -23,7 +23,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError("無法連線至後端伺服器，請確認後端是否已啟動");
+        setError("Cannot reach the backend server. Please make sure the backend is running");
       }
     } finally {
       setSubmitting(false);
@@ -37,14 +37,16 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
           <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
             Centralized Data Platform
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-white">PDP 權限管理系統</h1>
-          <p className="mt-1.5 text-sm text-slate-400">請使用帳號與密碼登入管理主控台</p>
+          <h1 className="mt-1 text-2xl font-bold text-white">PDP Permission Management</h1>
+          <p className="mt-1.5 text-sm text-slate-400">
+            Sign in to the admin console with your username and password
+          </p>
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label htmlFor="login-username" className="block text-sm font-medium text-slate-300">
-              帳號
+              Username
             </label>
             <input
               id="login-username"
@@ -53,14 +55,14 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="輸入帳號"
+              placeholder="Enter username"
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
             />
           </div>
 
           <div>
             <label htmlFor="login-password" className="block text-sm font-medium text-slate-300">
-              密碼
+              Password
             </label>
             <input
               id="login-password"
@@ -69,7 +71,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="輸入密碼"
+              placeholder="Enter password"
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
             />
           </div>
@@ -85,13 +87,13 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
             disabled={submitting}
             className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? "登入中..." : "登入"}
+            {submitting ? "Signing in..." : "Sign in"}
           </button>
         </form>
 
         {import.meta.env.DEV && (
           <p className="mt-5 border-t border-slate-800 pt-4 text-xs text-slate-500">
-            開發環境預設初始帳號：<code className="text-slate-300">admin</code> /{" "}
+            Default dev account: <code className="text-slate-300">admin</code> /{" "}
             <code className="text-slate-300">admin123</code>
           </p>
         )}

@@ -99,7 +99,7 @@ export function AppPermissionTester({
           return;
         }
         setResult(null);
-        setError(err instanceof Error ? err.message : "查詢 APP 權限失敗");
+        setError(err instanceof Error ? err.message : "Failed to query APP permissions");
       } finally {
         setQuerying(false);
       }
@@ -139,10 +139,10 @@ export function AppPermissionTester({
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4">
-          <h2 className="text-base font-semibold text-white">APP 功能權限查詢</h2>
+          <h2 className="text-base font-semibold text-white">APP Feature Permission Lookup</h2>
           <p className="mt-1 text-xs text-slate-400">
-            查詢平台使用者或外部 User 在指定 APP 擁有哪幾個功能 Action（透過 Group 綁定或{" "}
-            <code className="text-slate-300">user:*</code> 公開設定）
+            Look up which feature Actions a platform or external User has in a given APP (via Group
+            bindings or <code className="text-slate-300">user:*</code> public access)
           </p>
         </div>
 
@@ -152,7 +152,7 @@ export function AppPermissionTester({
         >
           <div ref={comboboxRef} className="relative">
             <label htmlFor="app-pdp-user" className="block text-xs font-medium text-slate-300">
-              使用者（模糊搜尋或輸入外部 User）
+              User (search or enter an external User)
             </label>
             <div className="relative mt-1.5">
               <input
@@ -165,13 +165,13 @@ export function AppPermissionTester({
                   setUserInput(e.target.value);
                   setDropdownOpen(true);
                 }}
-                placeholder="輸入帳號關鍵字，或任意外部 User ID / Email"
+                placeholder="Enter an account keyword, or any external User ID / Email"
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-8 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
               />
               {userInput && (
                 <button
                   type="button"
-                  aria-label="清除輸入"
+                  aria-label="Clear input"
                   onClick={() => {
                     setUserInput("");
                     setDropdownOpen(true);
@@ -186,13 +186,13 @@ export function AppPermissionTester({
             {dropdownOpen && (
               <div className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
                 {searchingUsers ? (
-                  <div className="px-3.5 py-3 text-xs text-slate-400">搜尋使用者中...</div>
+                  <div className="px-3.5 py-3 text-xs text-slate-400">Searching users...</div>
                 ) : (
                   <>
                     {suggestions.length > 0 ? (
                       <div className="py-1">
                         <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                          平台使用者
+                          Platform user
                         </p>
                         {suggestions.map((user) => (
                           <button
@@ -217,7 +217,7 @@ export function AppPermissionTester({
                       </div>
                     ) : (
                       <div className="px-3.5 py-2.5 text-xs text-slate-500">
-                        找不到相符的平台使用者
+                        No matching platform users
                       </div>
                     )}
 
@@ -229,7 +229,7 @@ export function AppPermissionTester({
                           className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
                         >
                           <span>
-                            以外部使用者查詢：
+                            Query as external user:
                             <strong className="ml-1 font-mono text-white">{trimmedInput}</strong>
                           </span>
                           <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
@@ -246,7 +246,7 @@ export function AppPermissionTester({
 
           <div>
             <label htmlFor="app-pdp-target" className="block text-xs font-medium text-slate-300">
-              目標 APP
+              Target APP
             </label>
             <select
               id="app-pdp-target"
@@ -256,7 +256,7 @@ export function AppPermissionTester({
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 disabled:opacity-50"
             >
               {appOptions.length === 0 ? (
-                <option value="">尚未建立任何 APP</option>
+                <option value="">No APPs yet</option>
               ) : (
                 appOptions.map((appItem) => (
                   <option key={appItem.id} value={appItem.id}>
@@ -272,7 +272,7 @@ export function AppPermissionTester({
             disabled={querying || !trimmedInput || !selectedAppId}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {querying ? "查詢中..." : "查詢 APP 權限"}
+            {querying ? "Querying..." : "Query APP permissions"}
           </button>
         </form>
 
@@ -285,7 +285,8 @@ export function AppPermissionTester({
 
       {appOptions.length === 0 ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
-          請先到「APP 設定」建立至少一個 APP 並設定 Action 與 Group 綁定。
+          Create at least one APP under "APP Settings" and configure its Actions and Group bindings
+          first.
         </section>
       ) : result ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
@@ -297,11 +298,11 @@ export function AppPermissionTester({
                 </h3>
                 {result.user.is_external ? (
                   <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-                    外部使用者 (External)
+                    External user
                   </span>
                 ) : (
                   <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-                    平台使用者
+                    Platform user
                   </span>
                 )}
                 {result.is_owner && (
@@ -316,22 +317,22 @@ export function AppPermissionTester({
               <p className="text-xs text-slate-400">
                 {result.user.is_external ? (
                   <>
-                    SpiceDB Subject：
+                    SpiceDB Subject:{" "}
                     <code className="text-slate-300">{result.user.spicedb_subject}</code>
                   </>
                 ) : (
                   <>
-                    所屬 Group：
+                    Groups:{" "}
                     {result.user.groups.length > 0
-                      ? result.user.groups.map((g) => g.name).join("、")
-                      : "無"}
+                      ? result.user.groups.map((g) => g.name).join(", ")
+                      : "None"}
                   </>
                 )}
               </p>
             </div>
 
             <div className="text-right">
-              <p className="text-xs text-slate-400">有效 APP Actions</p>
+              <p className="text-xs text-slate-400">Effective APP Actions</p>
               <div className="mt-1.5 flex flex-wrap justify-end gap-1.5">
                 {result.allowed_actions.length > 0 ? (
                   result.allowed_actions.map((actionName) => (
@@ -344,7 +345,7 @@ export function AppPermissionTester({
                   ))
                 ) : (
                   <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs text-slate-400">
-                    無任何允許的 Action
+                    No allowed Actions
                   </span>
                 )}
               </div>
@@ -356,15 +357,15 @@ export function AppPermissionTester({
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-950/70 text-xs uppercase tracking-wider text-slate-400">
                   <th className="px-4 py-3 font-medium">Action</th>
-                  <th className="px-4 py-3 font-medium">PDP 判定</th>
-                  <th className="px-4 py-3 font-medium">授權來源</th>
+                  <th className="px-4 py-3 font-medium">PDP decision</th>
+                  <th className="px-4 py-3 font-medium">Grant source</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
                 {result.actions.length === 0 ? (
                   <tr>
                     <td colSpan={3} className="px-4 py-8 text-center text-slate-400">
-                      此 APP 尚未定義任何 Action
+                      This APP has no Actions defined
                     </td>
                   </tr>
                 ) : (
@@ -386,7 +387,7 @@ export function AppPermissionTester({
                               item.allowed ? "bg-emerald-400" : "bg-slate-500"
                             }`}
                           />
-                          {item.allowed ? "允許 (Allow)" : "拒絕 (Deny)"}
+                          {item.allowed ? "Allow" : "Deny"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -394,7 +395,7 @@ export function AppPermissionTester({
                           <div className="flex flex-wrap gap-1.5">
                             {item.via_public && (
                               <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-200">
-                                所有人可用 (user:*)
+                                Everyone (user:*)
                               </span>
                             )}
                             {item.granted_by_groups.map((group) => (

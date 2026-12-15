@@ -85,7 +85,7 @@ async def _resolve_subject(
     if not cleaned:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="請提供使用者名稱、User ID 或外部 User 識別碼",
+            detail="Please provide a username, User ID, or external User identifier",
         )
 
     try:
@@ -124,7 +124,7 @@ async def _resolve_principal_app(
             if requested.id != principal.app.id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="API Key 僅能查詢所屬 APP 的權限",
+                    detail="An API Key can only query permissions of its own APP",
                 )
         return principal.app
 
@@ -132,7 +132,7 @@ async def _resolve_principal_app(
         if required:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="請提供 app_id 或 app",
+                detail="Please provide app_id or app",
             )
         return None
 
@@ -174,7 +174,7 @@ async def _evaluate_user_app_permissions(
         .where(App.id == resolved_app.id)
     )
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
 
     user_group_ids = {group.id for group in user_groups}
     action_ids = [str(action.id) for action in app_obj.actions]
@@ -320,7 +320,7 @@ async def _evaluate_user_data_permissions(
     if not has_user and not has_app:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="必須至少提供 user / user_id 或 app / app_id",
+            detail="At least one of user / user_id or app / app_id must be provided",
         )
 
     internal_user: User | None = None
@@ -339,7 +339,7 @@ async def _evaluate_user_data_permissions(
     )
     source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
     if principal.user is not None:
-        ensure_owner_or_admin(principal.user, source.owner_id, "資料 Source")
+        ensure_owner_or_admin(principal.user, source.owner_id, "data Source")
 
     user_group_map = {str(group.id): group.name for group in user_groups}
     internal_user_id_str = str(internal_user.id) if internal_user is not None else None
@@ -606,7 +606,7 @@ def _matching_grant_sources(
                     target_id=grant.target_id,
                     target_name=target_names.get((grant.target_type, grant.target_id), ""),
                     subject_type="public",
-                    subject_label="所有人可用 (user:*)",
+                    subject_label="Everyone (user:*)",
                 )
             )
         elif grant.subject_type == "user" and (
@@ -660,7 +660,7 @@ async def get_user_data_inventory(
     if not has_user and not has_app:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="必須至少提供 user / user_id 或 app / app_id",
+            detail="At least one of user / user_id or app / app_id must be provided",
         )
 
     internal_user: User | None = None
@@ -685,7 +685,7 @@ async def get_user_data_inventory(
     if source_id is not None and principal.user is not None and not principal.user.is_admin:
         explicit_source = await db.scalar(select(DataSource).where(DataSource.id == source_id))
         if explicit_source is not None:
-            ensure_owner_or_admin(principal.user, explicit_source.owner_id, "資料 Source")
+            ensure_owner_or_admin(principal.user, explicit_source.owner_id, "data Source")
 
     source_stmt = (
         select(DataSource)
@@ -772,9 +772,7 @@ async def get_user_data_inventory(
                 app_obj.name,
             )
             a_allowed = (
-                (slot in app_allowed_slots)
-                if app_allowed_slots is not None
-                else len(a_sources) > 0
+                (slot in app_allowed_slots) if app_allowed_slots is not None else len(a_sources) > 0
             )
 
         if mode == "intersection":
@@ -836,10 +834,9 @@ async def get_user_data_inventory(
             res_decisions: list[DataActionDecision] = []
             res_allowed: list[str] = []
             for act in filtered_actions:
-                lineage_grants = (
-                    grants_by_node_action.get(("source", src.id, act.id), [])
-                    + grants_by_node_action.get(("resource", res.id, act.id), [])
-                )
+                lineage_grants = grants_by_node_action.get(
+                    ("source", src.id, act.id), []
+                ) + grants_by_node_action.get(("resource", res.id, act.id), [])
                 decision = build_decision(
                     "resource",
                     res.id,
@@ -960,14 +957,14 @@ async def _resolve_app(
             select(App).options(selectinload(App.owner)).where(App.id == app_id)
         )
         if app_obj is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
         return app_obj
 
     cleaned = (app_identifier or "").strip()
     if not cleaned:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="請提供 APP ID 或 APP 名稱",
+            detail="Please provide an APP ID or APP name",
         )
 
     try:
@@ -986,7 +983,7 @@ async def _resolve_app(
         select(App).options(selectinload(App.owner)).where(App.name == cleaned)
     )
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     return app_obj
 
 
@@ -1033,7 +1030,7 @@ async def get_app_data_inventory(
     if source_id is not None and principal.user is not None and not principal.user.is_admin:
         explicit_source = await db.scalar(select(DataSource).where(DataSource.id == source_id))
         if explicit_source is not None:
-            ensure_owner_or_admin(principal.user, explicit_source.owner_id, "資料 Source")
+            ensure_owner_or_admin(principal.user, explicit_source.owner_id, "data Source")
 
     source_stmt = (
         select(DataSource)
@@ -1128,10 +1125,9 @@ async def get_app_data_inventory(
             res_decisions: list[DataActionDecision] = []
             res_allowed: list[str] = []
             for act in filtered_actions:
-                lineage_grants = (
-                    grants_by_node_action.get(("source", src.id, act.id), [])
-                    + grants_by_node_action.get(("resource", res.id, act.id), [])
-                )
+                lineage_grants = grants_by_node_action.get(
+                    ("source", src.id, act.id), []
+                ) + grants_by_node_action.get(("resource", res.id, act.id), [])
                 matched = _matching_app_grant_sources(
                     lineage_grants,
                     target_names,
@@ -1262,7 +1258,7 @@ async def check_app_data_permission(
         db,
     )
     if principal.user is not None:
-        ensure_owner_or_admin(principal.user, source.owner_id, "資料 Source")
+        ensure_owner_or_admin(principal.user, source.owner_id, "data Source")
 
     path_parts = [source.name]
     target_names: dict[tuple[str, UUID], str] = {("source", source.id): source.name}
@@ -1331,9 +1327,7 @@ async def check_app_data_permission(
     )
     engine = "spicedb" if spicedb_decisions is not None else "db_fallback"
     allowed = (
-        spicedb_decisions.get(slot_id, False)
-        if spicedb_decisions is not None
-        else len(sources) > 0
+        spicedb_decisions.get(slot_id, False) if spicedb_decisions is not None else len(sources) > 0
     )
 
     return AppDataPermissionCheckResponse(

@@ -67,7 +67,7 @@ export function AppDataGrantsPanel({
         onUnauthorized();
         return;
       }
-      onError(err instanceof Error ? err.message : "無法載入 APP 資料權限");
+      onError(err instanceof Error ? err.message : "Failed to load APP data permissions");
     } finally {
       setLoading(false);
     }
@@ -125,13 +125,13 @@ export function AppDataGrantsPanel({
         subject_id: appId,
       });
       await loadGrants();
-      onNotice(`已授權 APP「${appName}」執行 ${created.action_name}`);
+      onNotice(`Granted ${created.action_name} to APP "${appName}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      onError(err instanceof Error ? err.message : "設定 APP 資料權限失敗");
+      onError(err instanceof Error ? err.message : "Failed to set APP data permission");
     } finally {
       setBusyKey(null);
     }
@@ -142,13 +142,13 @@ export function AppDataGrantsPanel({
     try {
       await deleteDataGrant(token, grant.id);
       setGrants((prev) => prev.filter((g) => g.id !== grant.id));
-      onNotice(`已撤銷 APP「${appName}」對 ${grant.target_name} 的 ${grant.action_name} 權限`);
+      onNotice(`Revoked ${grant.action_name} on ${grant.target_name} from APP "${appName}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      onError(err instanceof Error ? err.message : "撤銷 APP 資料權限失敗");
+      onError(err instanceof Error ? err.message : "Failed to revoke APP data permission");
     } finally {
       setBusyKey(null);
     }
@@ -159,22 +159,23 @@ export function AppDataGrantsPanel({
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div>
           <h4 className="text-xs font-semibold text-fuchsia-200">
-            可操作的資料權限（Source &gt; Resource &gt; Document）
+            Data Permissions (Source &gt; Resource &gt; Document)
           </h4>
           <p className="text-[11px] text-slate-400">
-            設定此 APP 可對哪些資料層級執行操作（授權於上層將自動正向繼承至下層）
+            Choose which data levels this APP can operate on (grants on a parent level are inherited
+            by its children)
           </p>
         </div>
         <span className="rounded-full bg-fuchsia-500/10 px-2 py-0.5 text-[11px] text-fuchsia-200 ring-1 ring-fuchsia-500/20">
-          {grants.length} 筆資料授權
+          {grants.length} data grant(s)
         </span>
       </div>
 
       {dataSources.length === 0 ? (
         <p className="text-xs text-slate-500">
           {currentUser.is_admin
-            ? "尚未建立任何資料 Source，請先至「資料權限」建立資料階層。"
-            : "您目前未擔任任何資料 Source 的 Owner，無法主動新增資料授權（下方仍可檢視此 APP 已被授予的資料權限）。"}
+            ? "No data Sources yet. Create the data hierarchy under 'Data Permissions' first."
+            : "You don't own any data Source, so you cannot add data grants (you can still view this APP's existing data permissions below)."}
         </p>
       ) : (
         <form
@@ -182,7 +183,7 @@ export function AppDataGrantsPanel({
           className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_0.9fr_auto] sm:items-end"
         >
           <select
-            aria-label={`${appName} 資料 Source`}
+            aria-label={`${appName} data Source`}
             value={sourceId}
             onChange={(e) => {
               setSourceId(e.target.value);
@@ -199,7 +200,7 @@ export function AppDataGrantsPanel({
           </select>
 
           <select
-            aria-label={`${appName} 資料 Resource`}
+            aria-label={`${appName} data Resource`}
             value={resourceId}
             onChange={(e) => {
               setResourceId(e.target.value);
@@ -208,7 +209,7 @@ export function AppDataGrantsPanel({
             disabled={!currentSource || currentSource.resources.length === 0}
             className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-fuchsia-500 disabled:opacity-50"
           >
-            <option value="">（整個 Source）</option>
+            <option value="">(Entire Source)</option>
             {(currentSource?.resources ?? []).map((res) => (
               <option key={res.id} value={res.id}>
                 RES: {res.name}
@@ -217,13 +218,13 @@ export function AppDataGrantsPanel({
           </select>
 
           <select
-            aria-label={`${appName} 資料 Document`}
+            aria-label={`${appName} data Document`}
             value={documentId}
             onChange={(e) => setDocumentId(e.target.value)}
             disabled={!currentResource || currentResource.documents.length === 0}
             className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-fuchsia-500 disabled:opacity-50"
           >
-            <option value="">（整個 Resource）</option>
+            <option value="">(Entire Resource)</option>
             {(currentResource?.documents ?? []).map((doc) => (
               <option key={doc.id} value={doc.id}>
                 DOC: {doc.name}
@@ -232,7 +233,7 @@ export function AppDataGrantsPanel({
           </select>
 
           <select
-            aria-label={`${appName} 資料 Action`}
+            aria-label={`${appName} data Action`}
             value={actionId}
             onChange={(e) => setActionId(e.target.value)}
             disabled={!currentSource || currentSource.actions.length === 0}
@@ -250,15 +251,15 @@ export function AppDataGrantsPanel({
             disabled={busyKey === "bind" || !activeTarget || !actionId}
             className="rounded-md bg-fuchsia-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-fuchsia-500 disabled:opacity-50"
           >
-            {busyKey === "bind" ? "綁定中..." : "+ 綁定資料"}
+            {busyKey === "bind" ? "Binding..." : "+ Bind data"}
           </button>
         </form>
       )}
 
       {loading ? (
-        <p className="mt-2.5 text-xs text-slate-500">載入資料權限中...</p>
+        <p className="mt-2.5 text-xs text-slate-500">Loading data permissions...</p>
       ) : grants.length === 0 ? (
-        <p className="mt-2.5 text-xs text-slate-500">此 APP 尚未綁定任何資料權限。</p>
+        <p className="mt-2.5 text-xs text-slate-500">This APP has no data permissions yet.</p>
       ) : (
         <div className="mt-3 divide-y divide-slate-800/70 rounded-md border border-slate-800">
           {grants.map((grant) => (
@@ -284,10 +285,10 @@ export function AppDataGrantsPanel({
                   onClick={() => void handleRevoke(grant)}
                   className="rounded px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15 disabled:opacity-50"
                 >
-                  撤銷
+                  Revoke
                 </button>
               ) : (
-                <span className="text-[11px] text-slate-500">由 Source Owner 管理</span>
+                <span className="text-[11px] text-slate-500">Managed by Source Owner</span>
               )}
             </div>
           ))}

@@ -56,9 +56,7 @@ async def test_external_user_direct_data_grant_and_group_membership(client: Asyn
     ext_user = "partner.alice@external.io"
 
     # 1. Create Group & add external user by free-text identifier
-    grp = (
-        await client.post("/api/v1/groups", json={"name": "partners"}, headers=headers)
-    ).json()
+    grp = (await client.post("/api/v1/groups", json={"name": "partners"}, headers=headers)).json()
     add_ext = await client.post(
         f"/api/v1/groups/{grp['id']}/members",
         json={"user": ext_user},

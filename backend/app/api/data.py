@@ -162,7 +162,7 @@ async def _resolve_target_lineage(
             .where(DataSource.id == target_id)
         )
         if source is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
         return source, None, None
 
     if target_type == "resource":
@@ -172,7 +172,7 @@ async def _resolve_target_lineage(
             .where(DataResource.id == target_id)
         )
         if resource is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found")
         return resource.source, resource, None
 
     doc = await db.scalar(
@@ -185,7 +185,7 @@ async def _resolve_target_lineage(
         .where(DataDocument.id == target_id)
     )
     if doc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Document")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return doc.resource.source, doc.resource, doc
 
 
@@ -233,7 +233,7 @@ async def _serialize_grants(
     for grant in grants:
         subject_is_external = False
         if grant.subject_type == "public":
-            label = "所有人可用 (user:*)"
+            label = "Everyone (user:*)"
         elif grant.subject_type == "group":
             label = group_map.get(grant.subject_id, grant.subject_id)
         elif grant.subject_type == "app":
@@ -276,7 +276,7 @@ async def _ensure_principal_data_access(
 ) -> None:
     """Enforce either Console User RBAC (Admin/Owner) or APP API Key SpiceDB permission."""
     if principal.user is not None:
-        ensure_owner_or_admin(principal.user, source.owner_id, "資料 Source")
+        ensure_owner_or_admin(principal.user, source.owner_id, "data Source")
         return
 
     assert principal.app is not None
@@ -289,10 +289,13 @@ async def _ensure_principal_data_access(
         candidate_actions = [a for a in source.actions if a.name in required_set]
 
     if not candidate_actions:
-        needed = " / ".join(required_actions) if required_actions else "任意資料"
+        needed = " / ".join(required_actions) if required_actions else "any data"
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"APP「{app_obj.name}」無權執行此操作（需要 {needed} 權限）",
+            detail=(
+                f"APP '{app_obj.name}' is not allowed to perform this operation "
+                f"(requires {needed} permission)"
+            ),
         )
 
     spicedb = getattr(request.app.state, "spicedb", None)
@@ -337,10 +340,13 @@ async def _ensure_principal_data_access(
         allowed = matched_grant is not None
 
     if not allowed:
-        needed = " / ".join(required_actions) if required_actions else "任意資料"
+        needed = " / ".join(required_actions) if required_actions else "any data"
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"APP「{app_obj.name}」無權對目標節點執行此操作（需要 {needed} 權限）",
+            detail=(
+                f"APP '{app_obj.name}' is not allowed to perform this operation on the target node "
+                f"(requires {needed} permission)"
+            ),
         )
 
 
@@ -420,7 +426,7 @@ async def create_global_data_action(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"系統通用 Action「{payload.name}」已存在",
+            detail=f"System-wide Action '{payload.name}' already exists",
         )
 
     global_action = GlobalDataAction(name=payload.name)
@@ -452,7 +458,7 @@ async def create_global_data_action(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"系統通用 Action「{payload.name}」已存在",
+            detail=f"System-wide Action '{payload.name}' already exists",
         ) from exc
 
     await db.refresh(global_action)
@@ -495,7 +501,9 @@ async def delete_global_data_action(
         select(GlobalDataAction).where(GlobalDataAction.id == action_id)
     )
     if global_action is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該系統通用 Action")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="System-wide Action not found"
+        )
 
     # Collect matching per-Source actions to remove and clean up SpiceDB slots
     sources = list(
@@ -594,14 +602,14 @@ async def create_data_source(
     if owner is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到指定的 Owner 使用者",
+            detail="Specified Owner user not found",
         )
 
     existing = await db.scalar(select(DataSource).where(DataSource.name == payload.name))
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Source「{payload.name}」已存在",
+            detail=f"Source '{payload.name}' already exists",
         )
 
     source = DataSource(name=payload.name, owner_id=owner.id)
@@ -621,7 +629,7 @@ async def create_data_source(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Source「{payload.name}」已存在",
+            detail=f"Source '{payload.name}' already exists",
         ) from exc
 
     refreshed = await db.scalar(
@@ -646,13 +654,13 @@ async def update_data_source(
 ) -> DataSourceResponse:
     source = await db.scalar(select(DataSource).where(DataSource.id == source_id))
     if source is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
 
     new_owner = await db.scalar(select(User).where(User.id == payload.owner_id))
     if new_owner is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到指定的 Owner 使用者",
+            detail="Specified Owner user not found",
         )
 
     if source.owner_id != new_owner.id:
@@ -691,7 +699,7 @@ async def delete_data_source(
         .where(DataSource.id == source_id)
     )
     if source is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
 
     action_ids = [str(a.id) for a in source.actions]
     slot_ids: list[str] = []
@@ -731,7 +739,7 @@ async def create_data_source_action(
         .where(DataSource.id == source_id)
     )
     if source is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
     await _ensure_principal_data_access(
         principal=principal,
         source=source,
@@ -751,7 +759,7 @@ async def create_data_source_action(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Source「{source.name}」已有 Action「{payload.name}」",
+            detail=f"Source '{source.name}' already has Action '{payload.name}'",
         )
 
     action = DataSourceAction(source_id=source_id, name=payload.name)
@@ -762,7 +770,7 @@ async def create_data_source_action(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Source「{source.name}」已有 Action「{payload.name}」",
+            detail=f"Source '{source.name}' already has Action '{payload.name}'",
         ) from exc
 
     await db.refresh(action)
@@ -806,7 +814,7 @@ async def delete_data_source_action(
         .where(DataSource.id == source_id)
     )
     if source is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
     await _ensure_principal_data_access(
         principal=principal,
         source=source,
@@ -824,7 +832,7 @@ async def delete_data_source_action(
         )
     )
     if action is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
 
     aid = str(action_id)
     slot_ids = [data_permission_slot_id("source", str(source.id), aid)]
@@ -859,7 +867,7 @@ async def create_data_resource(
         .where(DataSource.id == source_id)
     )
     if source is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
     await _ensure_principal_data_access(
         principal=principal,
         source=source,
@@ -879,7 +887,7 @@ async def create_data_resource(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Source「{source.name}」底下已有 Resource「{payload.name}」",
+            detail=f"Source '{source.name}' already has Resource '{payload.name}'",
         )
 
     resource = DataResource(source_id=source_id, name=payload.name)
@@ -890,7 +898,7 @@ async def create_data_resource(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Source「{source.name}」底下已有 Resource「{payload.name}」",
+            detail=f"Source '{source.name}' already has Resource '{payload.name}'",
         ) from exc
 
     await db.refresh(resource)
@@ -928,7 +936,7 @@ async def delete_data_resource(
         .where(DataResource.id == resource_id)
     )
     if resource is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found")
     await _ensure_principal_data_access(
         principal=principal,
         source=resource.source,
@@ -983,7 +991,7 @@ async def create_data_document(
         .where(DataResource.id == resource_id)
     )
     if resource is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found")
     await _ensure_principal_data_access(
         principal=principal,
         source=resource.source,
@@ -1004,7 +1012,7 @@ async def create_data_document(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Resource「{resource.name}」底下已有 Document「{payload.name}」",
+            detail=f"Resource '{resource.name}' already has Document '{payload.name}'",
         )
 
     doc = DataDocument(resource_id=resource_id, name=payload.name)
@@ -1015,7 +1023,7 @@ async def create_data_document(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Resource「{resource.name}」底下已有 Document「{payload.name}」",
+            detail=f"Resource '{resource.name}' already has Document '{payload.name}'",
         ) from exc
 
     await db.refresh(doc)
@@ -1054,7 +1062,7 @@ async def delete_data_document(
         .where(DataDocument.id == document_id)
     )
     if doc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Document")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     await _ensure_principal_data_access(
         principal=principal,
         source=doc.resource.source,
@@ -1150,13 +1158,13 @@ async def list_app_data_grants(
 ) -> list[DataGrantResponse]:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     if principal.user is not None:
         ensure_owner_or_admin(principal.user, app_obj.owner_id, " APP")
     elif principal.app is not None and principal.app.id != app_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="API Key 僅能查詢所屬 APP 的資料授權清單",
+            detail="An API Key can only query data grants of its own APP",
         )
 
     grants = list(
@@ -1223,7 +1231,7 @@ async def create_data_grant(
     if action is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到屬於該 Source 的指定 Action",
+            detail="Specified Action not found under this Source",
         )
 
     assert payload.subject_id is not None
@@ -1249,11 +1257,11 @@ async def create_data_grant(
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="無效的 Group ID 格式",
+                detail="Invalid Group ID format",
             ) from exc
         group = await db.scalar(select(Group).where(Group.id == subject_uuid))
         if group is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Group")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
         normalized_subject_id = str(group.id)
     elif payload.subject_type == "app":
         try:
@@ -1261,11 +1269,11 @@ async def create_data_grant(
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="無效的 APP ID 格式",
+                detail="Invalid APP ID format",
             ) from exc
         app_obj = await db.scalar(select(App).where(App.id == subject_uuid))
         if app_obj is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
         normalized_subject_id = str(app_obj.id)
     else:
         normalized_subject_id = "*"
@@ -1280,7 +1288,9 @@ async def create_data_grant(
         )
     )
     if existing is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="此授權規則已存在")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This grant rule already exists"
+        )
 
     grant = DataGrant(
         source_id=source.id,
@@ -1297,7 +1307,7 @@ async def create_data_grant(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="此授權規則已存在",
+            detail="This grant rule already exists",
         ) from exc
 
     spicedb = getattr(request.app.state, "spicedb", None)
@@ -1322,9 +1332,7 @@ async def create_data_grant(
     )
     assert refreshed is not None
     target_name = (
-        doc.name
-        if doc is not None
-        else (resource.name if resource is not None else source.name)
+        doc.name if doc is not None else (resource.name if resource is not None else source.name)
     )
     serialized = await _serialize_grants(
         [refreshed],
@@ -1343,7 +1351,7 @@ async def delete_data_grant(
 ) -> Response:
     grant = await db.scalar(select(DataGrant).where(DataGrant.id == grant_id))
     if grant is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該授權規則")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant rule not found")
     source, resource, doc = await _resolve_target_lineage(
         grant.target_type,  # type: ignore[arg-type]
         grant.target_id,

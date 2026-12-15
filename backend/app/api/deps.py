@@ -60,7 +60,7 @@ async def _authenticate_api_key(raw_key: str, db: AsyncSession) -> AuthPrincipal
         if expires_at <= now:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="API Key 已過期",
+                detail="API Key has expired",
             )
 
     api_key_row.last_used_at = now
@@ -128,7 +128,7 @@ async def require_admin(
     if not current_user.is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="需要系統管理員 (Admin) 權限",
+            detail="System administrator (Admin) privileges required",
         )
     return current_user
 
@@ -138,5 +138,8 @@ def ensure_owner_or_admin(current_user: User, owner_id: UUID, resource_label: st
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail=f"您沒有權限存取此{resource_label}（僅 Admin 或 Owner 可操作）",
+        detail=(
+            f"You do not have permission to access this {resource_label.strip()} "
+            "(only Admin or Owner can perform this operation)"
+        ),
     )

@@ -73,9 +73,7 @@ async def list_app_options(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[AppOptionResponse]:
     """Lightweight APP directory for Data Source Owners assigning APP data grants."""
-    result = await db.scalars(
-        select(App).options(selectinload(App.owner)).order_by(App.name.asc())
-    )
+    result = await db.scalars(select(App).options(selectinload(App.owner)).order_by(App.name.asc()))
     return [
         AppOptionResponse(
             id=app_obj.id,
@@ -118,14 +116,14 @@ async def create_app(
     if owner is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到指定的 Owner 使用者",
+            detail="Specified Owner user not found",
         )
 
     existing = await db.scalar(select(App).where(App.name == payload.name))
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"APP「{payload.name}」已存在",
+            detail=f"APP '{payload.name}' already exists",
         )
 
     app_obj = App(name=payload.name, owner_id=owner.id)
@@ -136,7 +134,7 @@ async def create_app(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"APP「{payload.name}」已存在",
+            detail=f"APP '{payload.name}' already exists",
         ) from exc
 
     await db.refresh(app_obj, attribute_names=["owner"])
@@ -173,14 +171,14 @@ async def update_app(
     if app_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到該 APP",
+            detail="APP not found",
         )
 
     new_owner = await db.scalar(select(User).where(User.id == payload.owner_id))
     if new_owner is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到指定的 Owner 使用者",
+            detail="Specified Owner user not found",
         )
 
     previous_owner_id = app_obj.owner_id
@@ -233,7 +231,7 @@ async def delete_app(
     if app_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到該 APP",
+            detail="APP not found",
         )
 
     action_ids = [str(action.id) for action in app_obj.actions]
@@ -267,7 +265,7 @@ async def list_app_actions(
 ) -> list[AppActionResponse]:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     result = await db.scalars(
@@ -293,7 +291,7 @@ async def create_app_action(
 ) -> AppActionResponse:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     existing = await db.scalar(
@@ -302,7 +300,7 @@ async def create_app_action(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"APP「{app_obj.name}」已有 Action「{payload.name}」",
+            detail=f"APP '{app_obj.name}' already has Action '{payload.name}'",
         )
 
     action = AppAction(app_id=app_id, name=payload.name, is_public=payload.is_public)
@@ -313,7 +311,7 @@ async def create_app_action(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"APP「{app_obj.name}」已有 Action「{payload.name}」",
+            detail=f"APP '{app_obj.name}' already has Action '{payload.name}'",
         ) from exc
 
     await db.refresh(action)
@@ -351,7 +349,7 @@ async def update_app_action(
 ) -> AppActionResponse:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     action = await db.scalar(
@@ -360,7 +358,7 @@ async def update_app_action(
         .where(AppAction.id == action_id, AppAction.app_id == app_id)
     )
     if action is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
 
     action.is_public = payload.is_public
     await db.commit()
@@ -386,9 +384,7 @@ async def update_app_action(
         )
 
     refreshed = await db.scalar(
-        select(AppAction)
-        .options(selectinload(AppAction.groups))
-        .where(AppAction.id == action_id)
+        select(AppAction).options(selectinload(AppAction.groups)).where(AppAction.id == action_id)
     )
     assert refreshed is not None
     return _to_action_response(refreshed)
@@ -404,14 +400,14 @@ async def delete_app_action(
 ) -> Response:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     action = await db.scalar(
         select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
     )
     if action is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
 
     await db.delete(action)
     await db.commit()
@@ -440,18 +436,18 @@ async def bind_group_to_action(
 ) -> AppActionResponse:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     action = await db.scalar(
         select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
     )
     if action is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
 
     group = await db.scalar(select(Group).where(Group.id == payload.group_id))
     if group is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Group")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
 
     existing = await db.scalar(
         select(AppActionGroup).where(
@@ -462,7 +458,7 @@ async def bind_group_to_action(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Group「{group.name}」已綁定 Action「{action.name}」",
+            detail=f"Group '{group.name}' is already bound to Action '{action.name}'",
         )
 
     db.add(AppActionGroup(action_id=action_id, group_id=payload.group_id))
@@ -472,7 +468,7 @@ async def bind_group_to_action(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Group「{group.name}」已綁定 Action「{action.name}」",
+            detail=f"Group '{group.name}' is already bound to Action '{action.name}'",
         ) from exc
 
     spicedb = getattr(request.app.state, "spicedb", None)
@@ -487,9 +483,7 @@ async def bind_group_to_action(
     )
 
     refreshed = await db.scalar(
-        select(AppAction)
-        .options(selectinload(AppAction.groups))
-        .where(AppAction.id == action_id)
+        select(AppAction).options(selectinload(AppAction.groups)).where(AppAction.id == action_id)
     )
     assert refreshed is not None
     return _to_action_response(refreshed)
@@ -509,14 +503,14 @@ async def unbind_group_from_action(
 ) -> Response:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     action = await db.scalar(
         select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
     )
     if action is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
 
     binding = await db.scalar(
         select(AppActionGroup).where(
@@ -527,7 +521,7 @@ async def unbind_group_from_action(
     if binding is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="該 Group 未綁定此 Action",
+            detail="This Group is not bound to this Action",
         )
 
     await db.delete(binding)
@@ -567,7 +561,7 @@ async def list_app_api_keys(
 ) -> list[AppApiKeyResponse]:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     keys = (
@@ -593,7 +587,7 @@ async def create_app_api_key(
 ) -> AppApiKeyCreateResponse:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     raw_key, key_prefix, key_hash = generate_app_api_key()
@@ -638,14 +632,14 @@ async def revoke_app_api_key(
 ) -> Response:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="APP not found")
     ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     key_row = await db.scalar(
         select(AppApiKey).where(AppApiKey.id == key_id, AppApiKey.app_id == app_id)
     )
     if key_row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 API Key")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API Key not found")
 
     await db.delete(key_row)
     await db.commit()

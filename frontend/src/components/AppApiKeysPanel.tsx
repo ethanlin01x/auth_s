@@ -25,7 +25,7 @@ function formatDateTime(iso: string | null): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString("zh-TW", {
+  return date.toLocaleString("en-US", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -69,7 +69,7 @@ export function AppApiKeysPanel({
         onUnauthorized();
         return;
       }
-      onError(err instanceof Error ? err.message : "無法載入 APP API Keys");
+      onError(err instanceof Error ? err.message : "Failed to load APP API Keys");
     } finally {
       setLoading(false);
     }
@@ -94,13 +94,13 @@ export function AppApiKeysPanel({
       setNewlyCreatedKey(created);
       setNewKeyName("");
       setExpiresInDays("");
-      onNotice(`已為 APP「${appName}」產生 API Key「${created.name}」（請立即複製保存）`);
+      onNotice(`Generated API Key "${created.name}" for APP "${appName}" (copy and save it now)`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      onError(err instanceof Error ? err.message : "產生 API Key 失敗");
+      onError(err instanceof Error ? err.message : "Failed to generate API Key");
     } finally {
       setBusyKey(null);
     }
@@ -115,13 +115,13 @@ export function AppApiKeysPanel({
         setNewlyCreatedKey(null);
       }
       setConfirmRevokeId(null);
-      onNotice(`已撤銷 APP「${appName}」的 API Key「${target.name}」`);
+      onNotice(`Revoked API Key "${target.name}" of APP "${appName}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      onError(err instanceof Error ? err.message : "撤銷 API Key 失敗");
+      onError(err instanceof Error ? err.message : "Failed to revoke API Key");
     } finally {
       setBusyKey(null);
     }
@@ -133,7 +133,7 @@ export function AppApiKeysPanel({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      onError("無法寫入剪貼簿，請手動反白複製");
+      onError("Cannot write to clipboard; please select and copy manually");
     }
   };
 
@@ -142,16 +142,17 @@ export function AppApiKeysPanel({
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div>
           <h4 className="text-xs font-semibold text-cyan-200">
-            API Keys（供此 APP 呼叫 Data / PDP API 認證使用）
+            API Keys (used by this APP to authenticate Data / PDP API calls)
           </h4>
           <p className="text-[11px] text-slate-400">
-            帶入 <code className="text-slate-300">X-API-Key: &lt;key&gt;</code> Header 即可存取{" "}
-            <code className="text-slate-300">/api/v1/data/*</code> 與{" "}
-            <code className="text-slate-300">/api/v1/pdp/*</code>，系統會依 SpiceDB 資料權限把關操作
+            Send the <code className="text-slate-300">X-API-Key: &lt;key&gt;</code> header to access{" "}
+            <code className="text-slate-300">/api/v1/data/*</code> and{" "}
+            <code className="text-slate-300">/api/v1/pdp/*</code>; operations are enforced by
+            SpiceDB data permissions
           </p>
         </div>
         <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] text-cyan-200 ring-1 ring-cyan-500/20">
-          {keys.length} 把 Key
+          {keys.length} key(s)
         </span>
       </div>
 
@@ -161,26 +162,26 @@ export function AppApiKeysPanel({
       >
         <input
           type="text"
-          aria-label={`${appName} API Key 名稱`}
+          aria-label={`${appName} API Key name`}
           required
           minLength={1}
           maxLength={100}
           value={newKeyName}
           onChange={(e) => setNewKeyName(e.target.value)}
-          placeholder="輸入 Key 用途名稱（例如 prod-etl-worker）"
+          placeholder="Enter a name describing the key's purpose (e.g. prod-etl-worker)"
           className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-500"
         />
 
         <select
-          aria-label={`${appName} API Key 有效期限`}
+          aria-label={`${appName} API Key expiration`}
           value={expiresInDays}
           onChange={(e) => setExpiresInDays(e.target.value)}
           className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-500"
         >
-          <option value="">永不過期</option>
-          <option value="30">30 天後過期</option>
-          <option value="90">90 天後過期</option>
-          <option value="365">365 天後過期</option>
+          <option value="">Never expires</option>
+          <option value="30">Expires in 30 days</option>
+          <option value="90">Expires in 90 days</option>
+          <option value="365">Expires in 365 days</option>
         </select>
 
         <button
@@ -188,7 +189,7 @@ export function AppApiKeysPanel({
           disabled={busyKey === "create" || !newKeyName.trim()}
           className="rounded-md bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-cyan-500 disabled:opacity-50"
         >
-          {busyKey === "create" ? "產生中..." : "+ 產生 API Key"}
+          {busyKey === "create" ? "Generating..." : "+ Generate API Key"}
         </button>
       </form>
 
@@ -196,14 +197,14 @@ export function AppApiKeysPanel({
         <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold text-amber-200">
-              新產生的 API Key「{newlyCreatedKey.name}」— 此金鑰只會顯示這一次，請妥善保存！
+              New API Key "{newlyCreatedKey.name}" — it will only be shown once, so store it safely!
             </p>
             <button
               type="button"
               onClick={() => setNewlyCreatedKey(null)}
               className="text-[11px] text-amber-300/80 hover:text-amber-100"
             >
-              關閉
+              Close
             </button>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -215,7 +216,7 @@ export function AppApiKeysPanel({
               onClick={() => void handleCopy(newlyCreatedKey.api_key)}
               className="shrink-0 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-amber-500"
             >
-              {copied ? "已複製！" : "複製 Key"}
+              {copied ? "Copied!" : "Copy key"}
             </button>
           </div>
           <p className="mt-2 font-mono text-[11px] text-slate-300">
@@ -226,9 +227,9 @@ export function AppApiKeysPanel({
       )}
 
       {loading ? (
-        <p className="mt-2.5 text-xs text-slate-500">載入 API Keys 中...</p>
+        <p className="mt-2.5 text-xs text-slate-500">Loading API Keys...</p>
       ) : keys.length === 0 ? (
-        <p className="mt-2.5 text-xs text-slate-500">此 APP 尚未產生任何 API Key。</p>
+        <p className="mt-2.5 text-xs text-slate-500">This APP has no API Keys yet.</p>
       ) : (
         <div className="mt-3 divide-y divide-slate-800/70 rounded-md border border-slate-800">
           {keys.map((key) => {
@@ -249,18 +250,22 @@ export function AppApiKeysPanel({
                     </code>
                     {expired ? (
                       <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-300 ring-1 ring-rose-500/30">
-                        已過期
+                        Expired
                       </span>
                     ) : (
                       <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
-                        有效
+                        Active
                       </span>
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    建立於 {formatDateTime(key.created_at)}
-                    {key.expires_at ? ` · 到期：${formatDateTime(key.expires_at)}` : " · 永不過期"}
-                    {key.last_used_at ? ` · 最後使用：${formatDateTime(key.last_used_at)}` : " · 尚未使用"}
+                    Created {formatDateTime(key.created_at)}
+                    {key.expires_at
+                      ? ` · Expires: ${formatDateTime(key.expires_at)}`
+                      : " · Never expires"}
+                    {key.last_used_at
+                      ? ` · Last used: ${formatDateTime(key.last_used_at)}`
+                      : " · Never used"}
                   </p>
                 </div>
 
@@ -273,7 +278,7 @@ export function AppApiKeysPanel({
                         onClick={() => void handleRevoke(key)}
                         className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500 disabled:opacity-50"
                       >
-                        {isRevoking ? "撤銷中..." : "確認撤銷"}
+                        {isRevoking ? "Revoking..." : "Confirm revoke"}
                       </button>
                       <button
                         type="button"
@@ -281,7 +286,7 @@ export function AppApiKeysPanel({
                         onClick={() => setConfirmRevokeId(null)}
                         className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
                       >
-                        取消
+                        Cancel
                       </button>
                     </div>
                   ) : (
@@ -290,7 +295,7 @@ export function AppApiKeysPanel({
                       onClick={() => setConfirmRevokeId(key.id)}
                       className="rounded px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15"
                     >
-                      撤銷
+                      Revoke
                     </button>
                   )}
                 </div>

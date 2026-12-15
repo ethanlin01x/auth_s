@@ -64,7 +64,7 @@ function ActionPermissionsRow({
       <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
         {allowedActions.length === 0 && (!showBlockedBreakdown || partialBlocked.length === 0) ? (
           <span className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-500">
-            無權限
+            No access
           </span>
         ) : (
           <>
@@ -109,7 +109,7 @@ function ActionPermissionsRow({
               partialBlocked.map((decision) => (
                 <div
                   key={`blocked-${decision.id}`}
-                  title="交集未通過：僅單方有權限"
+                  title="Intersection failed: only one side has access"
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200"
                 >
                   <span className="font-mono font-semibold line-through opacity-80">
@@ -258,7 +258,7 @@ export function DataInventoryTester({
           return;
         }
         setUserResult(null);
-        setError(err instanceof Error ? err.message : "查詢資料權限失敗");
+        setError(err instanceof Error ? err.message : "Failed to query data permissions");
       } finally {
         setQuerying(false);
       }
@@ -286,7 +286,7 @@ export function DataInventoryTester({
           return;
         }
         setAppResult(null);
-        setError(err instanceof Error ? err.message : "查詢 APP 資料權限失敗");
+        setError(err instanceof Error ? err.message : "Failed to query APP data permissions");
       } finally {
         setQuerying(false);
       }
@@ -363,11 +363,13 @@ export function DataInventoryTester({
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">資料權限清單測試（List API）</h2>
+            <h2 className="text-base font-semibold text-white">
+              Data Permission Inventory (List API)
+            </h2>
             <p className="mt-1 text-xs text-slate-400">
-              透過 SpiceDB <code className="text-slate-300">LookupResources</code> 一次盤點{" "}
-              <strong className="text-slate-200">User ∩ APP</strong>、單一 User 或單一 APP 可存取的全部{" "}
-              <code className="text-slate-300">Source &gt; Resource &gt; Document</code>
+              Use SpiceDB <code className="text-slate-300">LookupResources</code> to inventory all{" "}
+              <strong className="text-slate-200">User ∩ APP</strong>, single-User, or single-APP
+              accessible <code className="text-slate-300">Source &gt; Resource &gt; Document</code>
             </p>
           </div>
 
@@ -381,7 +383,7 @@ export function DataInventoryTester({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              綜合測試 (User ∩ APP)
+              Combined (User ∩ APP)
             </button>
             <button
               type="button"
@@ -392,7 +394,7 @@ export function DataInventoryTester({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              僅查 User
+              User only
             </button>
             <button
               type="button"
@@ -403,7 +405,7 @@ export function DataInventoryTester({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              僅查 APP
+              APP only
             </button>
           </div>
         </div>
@@ -412,13 +414,10 @@ export function DataInventoryTester({
           <div className="grid gap-3 sm:grid-cols-[1.3fr_1fr_auto] sm:items-end">
             {subjectMode !== "app" && (
               <div ref={comboboxRef} className="relative">
-                <label
-                  htmlFor="data-inv-user"
-                  className="block text-xs font-medium text-slate-300"
-                >
+                <label htmlFor="data-inv-user" className="block text-xs font-medium text-slate-300">
                   {subjectMode === "combined"
-                    ? "使用者（選填；留空即為 APP Only 模式）"
-                    : "使用者（模糊搜尋或輸入外部 User）"}
+                    ? "User (optional; leave blank for APP Only mode)"
+                    : "User (search or enter an external User)"}
                 </label>
                 <div className="relative mt-1.5">
                   <input
@@ -431,13 +430,13 @@ export function DataInventoryTester({
                       setUserInput(e.target.value);
                       setDropdownOpen(true);
                     }}
-                    placeholder="輸入帳號關鍵字，或外部 User（如 partner@external.io）"
+                    placeholder="Enter an account keyword, or an external User (e.g. partner@external.io)"
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-8 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                   />
                   {userInput && (
                     <button
                       type="button"
-                      aria-label="清除輸入"
+                      aria-label="Clear input"
                       onClick={() => {
                         setUserInput("");
                         if (subjectMode === "combined") {
@@ -455,13 +454,13 @@ export function DataInventoryTester({
                 {dropdownOpen && (
                   <div className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
                     {searchingUsers ? (
-                      <div className="px-3.5 py-3 text-xs text-slate-400">搜尋使用者中...</div>
+                      <div className="px-3.5 py-3 text-xs text-slate-400">Searching users...</div>
                     ) : (
                       <>
                         {suggestions.length > 0 ? (
                           <div className="py-1">
                             <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                              平台使用者
+                              Platform user
                             </p>
                             {suggestions.map((user) => (
                               <button
@@ -486,7 +485,7 @@ export function DataInventoryTester({
                           </div>
                         ) : (
                           <div className="px-3.5 py-2.5 text-xs text-slate-500">
-                            找不到相符的平台使用者
+                            No matching platform users
                           </div>
                         )}
 
@@ -498,7 +497,7 @@ export function DataInventoryTester({
                               className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
                             >
                               <span>
-                                以外部使用者測試：
+                                Test as external user:
                                 <strong className="ml-1 font-mono text-white">
                                   {trimmedInput}
                                 </strong>
@@ -518,11 +517,8 @@ export function DataInventoryTester({
 
             {subjectMode !== "user" && (
               <div>
-                <label
-                  htmlFor="data-inv-app"
-                  className="block text-xs font-medium text-slate-300"
-                >
-                  {subjectMode === "combined" ? "透過哪個 APP 存取" : "目標 APP"}
+                <label htmlFor="data-inv-app" className="block text-xs font-medium text-slate-300">
+                  {subjectMode === "combined" ? "Accessed via APP" : "Target APP"}
                 </label>
                 <select
                   id="data-inv-app"
@@ -532,11 +528,11 @@ export function DataInventoryTester({
                   className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-fuchsia-500 disabled:opacity-50"
                 >
                   {appOptions.length === 0 ? (
-                    <option value="">尚未建立任何 APP</option>
+                    <option value="">No APPs yet</option>
                   ) : (
                     appOptions.map((appItem) => (
                       <option key={appItem.id} value={appItem.id}>
-                        {appItem.name}（Owner: {appItem.owner_username}）
+                        {appItem.name} (Owner: {appItem.owner_username})
                       </option>
                     ))
                   )}
@@ -549,17 +545,14 @@ export function DataInventoryTester({
               disabled={querying || !canSubmit}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {querying ? "查詢中..." : "執行盤點"}
+              {querying ? "Querying..." : "Run inventory"}
             </button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label
-                htmlFor="data-inv-source"
-                className="block text-xs font-medium text-slate-300"
-              >
-                篩選 Source
+              <label htmlFor="data-inv-source" className="block text-xs font-medium text-slate-300">
+                Filter Source
               </label>
               <select
                 id="data-inv-source"
@@ -570,7 +563,7 @@ export function DataInventoryTester({
                 }}
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
               >
-                <option value="">全部 Source</option>
+                <option value="">All Sources</option>
                 {sourceOptions.map((src) => (
                   <option key={src.id} value={src.id}>
                     {src.name}
@@ -580,11 +573,8 @@ export function DataInventoryTester({
             </div>
 
             <div>
-              <label
-                htmlFor="data-inv-action"
-                className="block text-xs font-medium text-slate-300"
-              >
-                篩選 Action
+              <label htmlFor="data-inv-action" className="block text-xs font-medium text-slate-300">
+                Filter Action
               </label>
               <select
                 id="data-inv-action"
@@ -592,7 +582,7 @@ export function DataInventoryTester({
                 onChange={(e) => setSelectedAction(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
               >
-                <option value="">全部 Action</option>
+                <option value="">All Actions</option>
                 {availableActionNames.map((name) => (
                   <option key={name} value={name}>
                     {name}
@@ -610,7 +600,7 @@ export function DataInventoryTester({
                 onChange={(e) => setOnlyAccessible(e.target.checked)}
                 className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-indigo-500"
               />
-              僅顯示最終有權限的資料資產
+              Show only data assets with effective access
             </label>
             {isIntersection && (
               <label className="inline-flex cursor-pointer items-center gap-2">
@@ -620,7 +610,7 @@ export function DataInventoryTester({
                   onChange={(e) => setShowBlockedBreakdown(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-amber-500"
                 />
-                顯示被交集排除的單方權限（User ✓/APP ✗ 或 User ✗/APP ✓）
+                Show one-sided access excluded by intersection (User ✓/APP ✗ or User ✗/APP ✓)
               </label>
             )}
           </div>
@@ -635,7 +625,7 @@ export function DataInventoryTester({
 
       {subjectMode === "combined" && appOptions.length === 0 ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
-          請先至「APP 設定」建立至少一個 APP 並綁定資料權限。
+          Create at least one APP under "APP Settings" and bind data permissions first.
         </section>
       ) : activeInventory ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
@@ -646,14 +636,14 @@ export function DataInventoryTester({
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-semibold text-white">
                       {userResult.mode === "app_only" && userResult.app
-                        ? `APP「${userResult.app.name}」的資料權限（APP Only）`
+                        ? `Data permissions of APP "${userResult.app.name}" (APP Only)`
                         : userResult.mode === "intersection" && userResult.user && userResult.app
-                          ? `${userResult.user.username} 透過 APP「${userResult.app.name}」的最終資料權限`
-                          : `${userResult.user?.username ?? ""} 的資料權限總覽`}
+                          ? `Effective data permissions of ${userResult.user.username} via APP "${userResult.app.name}"`
+                          : `Data permission overview of ${userResult.user?.username ?? ""}`}
                     </h3>
                     {userResult.mode === "intersection" && (
                       <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/30">
-                        交集模式 (User ∩ APP)
+                        Intersection mode (User ∩ APP)
                       </span>
                     )}
                     {userResult.mode === "app_only" && (
@@ -664,11 +654,11 @@ export function DataInventoryTester({
                     {userResult.user &&
                       (userResult.user.is_external ? (
                         <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-                          外部使用者 (External)
+                          External user
                         </span>
                       ) : (
                         <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-                          平台使用者
+                          Platform user
                         </span>
                       ))}
                     <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
@@ -677,24 +667,24 @@ export function DataInventoryTester({
                   </div>
                   <p className="text-xs text-slate-400">
                     {userResult.user === null ? (
-                      <>未指定使用者（APP Only 模式）</>
+                      <>No user specified (APP Only mode)</>
                     ) : userResult.user.is_external ? (
                       <>
-                        User Subject：
+                        User Subject:{" "}
                         <code className="text-slate-300">{userResult.user.spicedb_subject}</code>
                       </>
                     ) : (
                       <>
-                        所屬 Group：
+                        Groups:{" "}
                         {userResult.user.groups.length > 0
-                          ? userResult.user.groups.map((g) => g.name).join("、")
-                          : "無"}
+                          ? userResult.user.groups.map((g) => g.name).join(", ")
+                          : "None"}
                       </>
                     )}
                     {userResult.app && (
                       <>
                         {" "}
-                        · APP Owner：
+                        · APP Owner:{" "}
                         <span className="text-slate-300">{userResult.app.owner_username}</span>
                       </>
                     )}
@@ -704,7 +694,7 @@ export function DataInventoryTester({
                 <>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-semibold text-white">
-                      APP「{appResult.app.name}」的資料權限總覽
+                      Data permission overview of APP "{appResult.app.name}"
                     </h3>
                     <span className="rounded-full bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-300 ring-1 ring-fuchsia-500/30">
                       APP
@@ -714,7 +704,7 @@ export function DataInventoryTester({
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Owner：{appResult.app.owner_username} · SpiceDB Subject：
+                    Owner: {appResult.app.owner_username} · SpiceDB Subject:{" "}
                     <code className="text-slate-300">{appResult.spicedb_subject}</code>
                   </p>
                 </>
@@ -755,14 +745,14 @@ export function DataInventoryTester({
           <div className="mt-5 space-y-4">
             {activeInventory.summary.total_sources === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
-                系統尚未建立任何 Source，請先至「資料權限」建立資料階層。
+                No Sources yet. Create the data hierarchy under "Data Permissions" first.
               </div>
             ) : visibleSources.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 py-8 text-center text-sm text-slate-400">
                 <p>
                   {isIntersection
-                    ? "此使用者與 APP 的交集結果沒有任何允許的資料權限。"
-                    : "在目前篩選條件下沒有任何資料權限。"}
+                    ? "The intersection of this user and APP has no allowed data permissions."
+                    : "No data permissions match the current filters."}
                 </p>
                 {onlyAccessible && (
                   <button
@@ -770,7 +760,7 @@ export function DataInventoryTester({
                     onClick={() => setOnlyAccessible(false)}
                     className="mt-2 text-xs text-indigo-400 underline hover:text-indigo-300"
                   >
-                    顯示全部資料資產以檢視詳細結構
+                    Show all data assets to view the full structure
                   </button>
                 )}
               </div>

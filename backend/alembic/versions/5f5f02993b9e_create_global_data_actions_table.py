@@ -5,6 +5,7 @@ Revises: 465c1c3ad988
 Create Date: 2026-12-15 23:57:22.957824
 
 """
+
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import uuid4

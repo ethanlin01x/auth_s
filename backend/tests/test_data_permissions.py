@@ -281,9 +281,7 @@ async def test_user_data_inventory_across_multiple_sources(client: AsyncClient) 
             headers=headers,
         )
     ).json()
-    team = (
-        await client.post("/api/v1/groups", json={"name": "data-team"}, headers=headers)
-    ).json()
+    team = (await client.post("/api/v1/groups", json={"name": "data-team"}, headers=headers)).json()
     await client.post(
         f"/api/v1/groups/{team['id']}/members",
         json={"user_id": alice["id"]},
@@ -541,9 +539,7 @@ async def test_user_and_app_intersection_permissions(client: AsyncClient) -> Non
             headers=headers,
         )
     ).json()
-    bi_app = (
-        await client.post("/api/v1/apps", json={"name": "bi-portal"}, headers=headers)
-    ).json()
+    bi_app = (await client.post("/api/v1/apps", json={"name": "bi-portal"}, headers=headers)).json()
     src = (
         await client.post("/api/v1/data/sources", json={"name": "crm_db"}, headers=headers)
     ).json()

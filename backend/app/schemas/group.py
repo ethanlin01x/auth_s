@@ -12,7 +12,7 @@ class GroupCreateRequest(BaseModel):
     def strip_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Group 名稱不可為空白")
+            raise ValueError("Group name must not be blank")
         return cleaned
 
 
@@ -26,7 +26,7 @@ class GroupMemberAddRequest(BaseModel):
             cleaned = self.user.strip()
             self.user = cleaned or None
         if self.user_id is None and self.user is None:
-            raise ValueError("必須提供 user_id 或 user 識別碼")
+            raise ValueError("user_id or a user identifier must be provided")
         return self
 
 

@@ -23,7 +23,7 @@ function formatDateTime(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString("zh-TW", {
+  return date.toLocaleString("en-US", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -62,7 +62,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "無法載入使用者清單");
+      setListError(err instanceof Error ? err.message : "Failed to load users");
     } finally {
       setLoading(false);
     }
@@ -85,14 +85,14 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
       setNewPassword("");
       setNewIsAdmin(false);
       setNotice(
-        `已新增${created.is_admin ? "系統管理員 (Admin)" : "使用者"}「${created.username}」`,
+        `Added ${created.is_admin ? "system administrator (Admin)" : "user"} "${created.username}"`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setFormError(err instanceof Error ? err.message : "新增使用者失敗");
+      setFormError(err instanceof Error ? err.message : "Failed to add user");
     } finally {
       setCreating(false);
     }
@@ -107,13 +107,13 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
       await deleteUser(token, target.id);
       setUsers((prev) => prev.filter((item) => item.id !== target.id));
       setConfirmDeleteId(null);
-      setNotice(`已移除使用者「${target.username}」`);
+      setNotice(`Removed user "${target.username}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "移除使用者失敗");
+      setListError(err instanceof Error ? err.message : "Failed to remove user");
     } finally {
       setDeletingId(null);
     }
@@ -129,15 +129,15 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
       setUsers((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setNotice(
         nextValue
-          ? `已將「${target.username}」設為系統管理員 (Admin)`
-          : `已取消「${target.username}」的 Admin 權限`,
+          ? `Made "${target.username}" a system administrator (Admin)`
+          : `Revoked Admin privileges from "${target.username}"`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "更新角色權限失敗");
+      setListError(err instanceof Error ? err.message : "Failed to update role");
     } finally {
       setTogglingAdminId(null);
     }
@@ -169,13 +169,13 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
             : item,
         ),
       );
-      setNotice(`已將「${user.username}」加入 Group「${targetGroup.name}」`);
+      setNotice(`Added "${user.username}" to Group "${targetGroup.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "設定使用者 Group 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to assign user Group");
     } finally {
       setUpdatingGroupKey(null);
     }
@@ -195,13 +195,13 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
             : item,
         ),
       );
-      setNotice(`已將「${user.username}」移出 Group「${groupName}」`);
+      setNotice(`Removed "${user.username}" from Group "${groupName}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "移除使用者 Group 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to remove user Group");
     } finally {
       setUpdatingGroupKey(null);
     }
@@ -211,8 +211,10 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4">
-          <h2 className="text-base font-semibold text-white">新增使用者</h2>
-          <p className="mt-1 text-xs text-slate-400">建立可登入資料平台 PDP 的帳號與密碼</p>
+          <h2 className="text-base font-semibold text-white">Add user</h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Create an account that can sign in to the data platform PDP
+          </p>
         </div>
 
         <form
@@ -221,7 +223,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
         >
           <div>
             <label htmlFor="new-username" className="block text-xs font-medium text-slate-300">
-              帳號
+              Username
             </label>
             <input
               id="new-username"
@@ -231,14 +233,14 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
               maxLength={64}
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
-              placeholder="例如 alice"
+              placeholder="e.g. alice"
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
             />
           </div>
 
           <div>
             <label htmlFor="new-password" className="block text-xs font-medium text-slate-300">
-              密碼（至少 4 碼）
+              Password (at least 4 characters)
             </label>
             <input
               id="new-password"
@@ -248,7 +250,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
               maxLength={128}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="輸入密碼"
+              placeholder="Enter password"
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
             />
           </div>
@@ -258,7 +260,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
             disabled={creating}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {creating ? "新增中..." : "新增使用者"}
+            {creating ? "Adding..." : "Add user"}
           </button>
 
           <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-3">
@@ -268,7 +270,10 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
               onChange={(e) => setNewIsAdmin(e.target.checked)}
               className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500"
             />
-            <span>授予系統管理員 (Admin) 權限（可檢視並管理全系統所有 APP、資料 Source、群組與使用者）</span>
+            <span>
+              Grant system administrator (Admin) privileges (can view and manage all APPs, data
+              Sources, Groups, and users)
+            </span>
           </label>
         </form>
 
@@ -287,9 +292,9 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-white">使用者清單</h2>
+            <h2 className="text-base font-semibold text-white">Users</h2>
             <p className="mt-1 text-xs text-slate-400">
-              共 {users.length} 位使用者，可直接管理各使用者所屬 Group
+              {users.length} user(s) in total; manage each user's Groups directly
             </p>
           </div>
           <button
@@ -298,7 +303,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
             disabled={loading}
             className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
           >
-            {loading ? "載入中..." : "重新整理"}
+            {loading ? "Loading..." : "Refresh"}
           </button>
         </div>
 
@@ -312,23 +317,23 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-800 bg-slate-950/70 text-xs uppercase tracking-wider text-slate-400">
-                <th className="px-4 py-3 font-medium">帳號</th>
-                <th className="px-4 py-3 font-medium">所屬 Group</th>
-                <th className="px-4 py-3 font-medium">建立時間</th>
-                <th className="px-4 py-3 text-right font-medium">操作</th>
+                <th className="px-4 py-3 font-medium">Username</th>
+                <th className="px-4 py-3 font-medium">Groups</th>
+                <th className="px-4 py-3 font-medium">Created</th>
+                <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
               {loading && users.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                    載入使用者清單中...
+                    Loading users...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                    目前沒有任何使用者
+                    No users yet
                   </td>
                 </tr>
               ) : (
@@ -350,12 +355,12 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                             </span>
                           ) : (
                             <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-400">
-                              一般使用者
+                              Standard user
                             </span>
                           )}
                           {isSelf && (
                             <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30">
-                              目前登入
+                              You
                             </span>
                           )}
                         </div>
@@ -366,8 +371,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {user.groups.map((group) => {
-                            const isBusy =
-                              updatingGroupKey === `remove:${user.id}:${group.id}`;
+                            const isBusy = updatingGroupKey === `remove:${user.id}:${group.id}`;
                             return (
                               <span
                                 key={group.id}
@@ -377,10 +381,8 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() =>
-                                    void handleRemoveGroup(user, group.id, group.name)
-                                  }
-                                  title={`將 ${user.username} 移出 ${group.name}`}
+                                  onClick={() => void handleRemoveGroup(user, group.id, group.name)}
+                                  title={`Remove ${user.username} from ${group.name}`}
                                   className="rounded-full px-1 text-indigo-300 transition hover:bg-indigo-500/30 hover:text-white disabled:opacity-50"
                                 >
                                   ×
@@ -390,13 +392,13 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                           })}
                           {availableGroups.length > 0 ? (
                             <select
-                              aria-label={`為 ${user.username} 新增 Group`}
+                              aria-label={`Add a Group for ${user.username}`}
                               value=""
                               disabled={updatingGroupKey?.startsWith(`add:${user.id}:`) ?? false}
                               onChange={(e) => void handleAssignGroup(user, e.target.value)}
                               className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs text-slate-300 outline-none transition hover:border-indigo-500 focus:border-indigo-500"
                             >
-                              <option value="">+ 加入 Group</option>
+                              <option value="">+ Add Group</option>
                               {availableGroups.map((group) => (
                                 <option key={group.id} value={group.id}>
                                   {group.name}
@@ -405,7 +407,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                             </select>
                           ) : user.groups.length === 0 ? (
                             <span className="text-xs text-slate-500">
-                              {groups.length === 0 ? "尚未建立 Group" : "無"}
+                              {groups.length === 0 ? "No Groups yet" : "None"}
                             </span>
                           ) : null}
                         </div>
@@ -415,7 +417,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                       </td>
                       <td className="px-4 py-3 text-right">
                         {isSelf ? (
-                          <span className="text-xs text-slate-500">目前登入帳號</span>
+                          <span className="text-xs text-slate-500">Current account</span>
                         ) : isConfirming ? (
                           <div className="inline-flex items-center gap-2">
                             <button
@@ -424,7 +426,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                               onClick={() => void handleDeleteUser(user)}
                               className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-500 disabled:opacity-50"
                             >
-                              {isDeleting ? "移除中..." : "確認移除"}
+                              {isDeleting ? "Removing..." : "Confirm remove"}
                             </button>
                             <button
                               type="button"
@@ -432,7 +434,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                               onClick={() => setConfirmDeleteId(null)}
                               className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
                             >
-                              取消
+                              Cancel
                             </button>
                           </div>
                         ) : (
@@ -448,17 +450,17 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                               }`}
                             >
                               {togglingAdminId === user.id
-                                ? "更新中..."
+                                ? "Updating..."
                                 : user.is_admin
-                                  ? "取消 Admin"
-                                  : "設為 Admin"}
+                                  ? "Revoke Admin"
+                                  : "Make Admin"}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(user.id)}
                               className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
                             >
-                              移除
+                              Remove
                             </button>
                           </div>
                         )}

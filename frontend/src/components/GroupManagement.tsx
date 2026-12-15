@@ -20,7 +20,7 @@ function formatDateTime(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString("zh-TW", {
+  return date.toLocaleString("en-US", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -54,7 +54,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "無法載入群組清單");
+      setListError(err instanceof Error ? err.message : "Failed to load groups");
     } finally {
       setLoading(false);
     }
@@ -74,13 +74,13 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
       const created = await createGroup(token, newName.trim());
       setGroups((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
       setNewName("");
-      setNotice(`已建立 Group「${created.name}」`);
+      setNotice(`Created Group "${created.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setFormError(err instanceof Error ? err.message : "建立 Group 失敗");
+      setFormError(err instanceof Error ? err.message : "Failed to create Group");
     } finally {
       setCreating(false);
     }
@@ -95,13 +95,13 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
       await deleteGroup(token, target.id);
       setGroups((prev) => prev.filter((item) => item.id !== target.id));
       setConfirmDeleteId(null);
-      setNotice(`已刪除 Group「${target.name}」`);
+      setNotice(`Deleted Group "${target.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "刪除 Group 失敗");
+      setListError(err instanceof Error ? err.message : "Failed to delete Group");
     } finally {
       setBusyKey(null);
     }
@@ -120,18 +120,16 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
       const updated = await addGroupMember(token, group.id, cleaned);
       setGroups((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setMemberInputByGroup((prev) => ({ ...prev, [group.id]: "" }));
-      const added = updated.members.find(
-        (m) => m.username === cleaned || m.id === cleaned,
-      );
+      const added = updated.members.find((m) => m.username === cleaned || m.id === cleaned);
       setNotice(
-        `已將「${added?.username ?? cleaned}」${added?.is_external ? "（外部使用者）" : ""}加入 Group「${group.name}」`,
+        `Added "${added?.username ?? cleaned}"${added?.is_external ? " (external user)" : ""} to Group "${group.name}"`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "加入成員失敗");
+      setListError(err instanceof Error ? err.message : "Failed to add member");
     } finally {
       setBusyKey(null);
     }
@@ -151,13 +149,13 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
             : item,
         ),
       );
-      setNotice(`已將「${username}」移出 Group「${group.name}」`);
+      setNotice(`Removed "${username}" from Group "${group.name}"`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setListError(err instanceof Error ? err.message : "移除成員失敗");
+      setListError(err instanceof Error ? err.message : "Failed to remove member");
     } finally {
       setBusyKey(null);
     }
@@ -167,9 +165,9 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4">
-          <h2 className="text-base font-semibold text-white">新增 Group</h2>
+          <h2 className="text-base font-semibold text-white">New Group</h2>
           <p className="mt-1 text-xs text-slate-400">
-            建立使用者群組並同步至 SpiceDB，方便後續批次授權
+            Create user groups synced to SpiceDB for batch authorization
           </p>
         </div>
 
@@ -179,7 +177,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
         >
           <div>
             <label htmlFor="group-name" className="block text-xs font-medium text-slate-300">
-              Group 名稱
+              Group name
             </label>
             <input
               id="group-name"
@@ -189,7 +187,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
               maxLength={100}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="例如 data-engineers"
+              placeholder="e.g. data-engineers"
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
             />
           </div>
@@ -199,7 +197,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
             disabled={creating}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {creating ? "建立中..." : "建立 Group"}
+            {creating ? "Creating..." : "Create Group"}
           </button>
         </form>
 
@@ -218,8 +216,8 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-white">Group 清單與成員設定</h2>
-            <p className="mt-1 text-xs text-slate-400">共 {groups.length} 個 Group</p>
+            <h2 className="text-base font-semibold text-white">Groups & Members</h2>
+            <p className="mt-1 text-xs text-slate-400">{groups.length} Group(s) in total</p>
           </div>
           <button
             type="button"
@@ -227,7 +225,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
             disabled={loading}
             className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
           >
-            {loading ? "載入中..." : "重新整理"}
+            {loading ? "Loading..." : "Refresh"}
           </button>
         </div>
 
@@ -239,16 +237,18 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
 
         {loading && groups.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-950/30 px-4 py-8 text-center text-sm text-slate-400">
-            載入 Group 清單中...
+            Loading Groups...
           </div>
         ) : groups.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-950/30 px-4 py-8 text-center text-sm text-slate-400">
-            尚未建立任何 Group，請從上方表單新增
+            No Groups yet. Create one using the form above
           </div>
         ) : (
           <div className="space-y-4">
             {groups.map((group) => {
-              const memberIds = new Set(group.members.filter((m) => !m.is_external).map((m) => m.id));
+              const memberIds = new Set(
+                group.members.filter((m) => !m.is_external).map((m) => m.id),
+              );
               const memberInput = memberInputByGroup[group.id] ?? "";
               const isConfirming = confirmDeleteId === group.id;
               const isDeleting = busyKey === `delete:${group.id}`;
@@ -264,11 +264,11 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                       <div className="flex items-center gap-2.5">
                         <h3 className="text-sm font-semibold text-white">{group.name}</h3>
                         <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
-                          {group.members.length} 位成員
+                          {group.members.length} member(s)
                         </span>
                       </div>
                       <p className="mt-1 font-mono text-[11px] text-slate-500">
-                        {group.id} · 建立於 {formatDateTime(group.created_at)}
+                        {group.id} · Created {formatDateTime(group.created_at)}
                       </p>
                     </div>
 
@@ -281,7 +281,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                             onClick={() => void handleDeleteGroup(group)}
                             className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-500 disabled:opacity-50"
                           >
-                            {isDeleting ? "刪除中..." : "確認刪除"}
+                            {isDeleting ? "Deleting..." : "Confirm delete"}
                           </button>
                           <button
                             type="button"
@@ -289,7 +289,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                             onClick={() => setConfirmDeleteId(null)}
                             className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
                           >
-                            取消
+                            Cancel
                           </button>
                         </div>
                       ) : (
@@ -298,7 +298,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                           onClick={() => setConfirmDeleteId(group.id)}
                           className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
                         >
-                          刪除 Group
+                          Delete Group
                         </button>
                       )}
                     </div>
@@ -306,7 +306,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
 
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     {group.members.length === 0 ? (
-                      <span className="text-xs text-slate-500">尚無成員</span>
+                      <span className="text-xs text-slate-500">No members yet</span>
                     ) : (
                       group.members.map((member) => {
                         const isRemoving = busyKey === `remove:${group.id}:${member.id}`;
@@ -331,7 +331,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                               onClick={() =>
                                 void handleRemoveMember(group, member.id, member.username)
                               }
-                              title={`將 ${member.username} 移出 ${group.name}`}
+                              title={`Remove ${member.username} from ${group.name}`}
                               className={`rounded-full px-1 transition hover:text-white disabled:opacity-50 ${
                                 member.is_external
                                   ? "text-amber-300 hover:bg-amber-500/30"
@@ -361,10 +361,10 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                           setMemberInputByGroup((prev) => ({ ...prev, [group.id]: next }))
                         }
                         onUnauthorized={onUnauthorized}
-                        ariaLabel={`搜尋或輸入要加入 ${group.name} 的使用者`}
-                        placeholder="模糊搜尋平台使用者，或直接輸入外部 User ID / Email"
+                        ariaLabel={`Search or enter a user to add to ${group.name}`}
+                        placeholder="Search platform users, or enter an external User ID / Email"
                         excludeIds={memberIds}
-                        actionLabel="加入外部使用者"
+                        actionLabel="Add external user"
                         compact
                         disabled={isAdding}
                       />
@@ -374,7 +374,7 @@ export function GroupManagement({ token, onUnauthorized }: GroupManagementProps)
                       disabled={isAdding || !memberInput.trim()}
                       className="shrink-0 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-600/30 disabled:opacity-50"
                     >
-                      {isAdding ? "加入中..." : "+ 加入成員"}
+                      {isAdding ? "Adding..." : "+ Add member"}
                     </button>
                   </form>
                 </div>

@@ -24,9 +24,9 @@ export function UserIdentifierCombobox({
   onUnauthorized,
   id,
   ariaLabel,
-  placeholder = "模糊搜尋平台帳號，或直接輸入外部 User ID / Email",
+  placeholder = "Search platform accounts, or enter an external User ID / Email",
   excludeIds,
-  actionLabel = "以外部使用者指定",
+  actionLabel = "Use as external user",
   compact = false,
   disabled = false,
 }: UserIdentifierComboboxProps) {
@@ -114,7 +114,7 @@ export function UserIdentifierCombobox({
         {value && !disabled && (
           <button
             type="button"
-            aria-label="清除輸入"
+            aria-label="Clear input"
             onClick={() => {
               onChange("");
               setDropdownOpen(true);
@@ -129,13 +129,13 @@ export function UserIdentifierCombobox({
       {dropdownOpen && !disabled && (
         <div className="absolute z-30 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
           {searching ? (
-            <div className="px-3.5 py-2.5 text-xs text-slate-400">搜尋使用者中...</div>
+            <div className="px-3.5 py-2.5 text-xs text-slate-400">Searching users...</div>
           ) : (
             <>
               {filteredSuggestions.length > 0 ? (
                 <div className="py-1">
                   <p className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                    平台使用者
+                    Platform user
                   </p>
                   {filteredSuggestions.map((user) => (
                     <button
@@ -157,7 +157,7 @@ export function UserIdentifierCombobox({
                   ))}
                 </div>
               ) : (
-                <div className="px-3 py-2 text-xs text-slate-500">找不到相符的平台使用者</div>
+                <div className="px-3 py-2 text-xs text-slate-500">No matching platform users</div>
               )}
 
               {trimmed && !hasExactMatch && (
@@ -168,8 +168,7 @@ export function UserIdentifierCombobox({
                     className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-amber-200 transition hover:bg-slate-800"
                   >
                     <span className="truncate">
-                      {actionLabel}：
-                      <strong className="ml-1 font-mono text-white">{trimmed}</strong>
+                      {actionLabel}:<strong className="ml-1 font-mono text-white">{trimmed}</strong>
                     </span>
                     <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
                       External

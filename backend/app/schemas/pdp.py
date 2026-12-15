@@ -58,13 +58,13 @@ class PermissionCheckRequest(BaseModel):
     def normalize_action(cls, value: str) -> str:
         cleaned = value.strip().lower()
         if not cleaned:
-            raise ValueError("Action 名稱不可為空白")
+            raise ValueError("Action name must not be blank")
         return cleaned
 
     @model_validator(mode="after")
     def require_user_identifier(self) -> "PermissionCheckRequest":
         if self.user_id is None and self.user is None:
-            raise ValueError("必須提供 user_id 或 user")
+            raise ValueError("user_id or user must be provided")
         return self
 
 
@@ -147,7 +147,7 @@ class DataPermissionCheckRequest(BaseModel):
     def normalize_action(cls, value: str) -> str:
         cleaned = value.strip().lower()
         if not cleaned:
-            raise ValueError("Action 名稱不可為空白")
+            raise ValueError("Action name must not be blank")
         return cleaned
 
 
@@ -245,7 +245,7 @@ class AppDataPermissionCheckRequest(BaseModel):
     def normalize_action(cls, value: str) -> str:
         cleaned = value.strip().lower()
         if not cleaned:
-            raise ValueError("Action 名稱不可為空白")
+            raise ValueError("Action name must not be blank")
         return cleaned
 
 

@@ -16,9 +16,11 @@ DataSubjectType = Literal["user", "group", "app", "public"]
 def _normalize_action_name(value: str) -> str:
     cleaned = value.strip().lower()
     if not cleaned:
-        raise ValueError("Action 名稱不可為空白")
+        raise ValueError("Action name must not be blank")
     if not ACTION_NAME_PATTERN.match(cleaned):
-        raise ValueError("Action 名稱僅能包含英數、底線、連字號、點或冒號")
+        raise ValueError(
+            "Action name may only contain letters, digits, underscores, hyphens, dots, or colons"
+        )
     return cleaned
 
 
@@ -32,7 +34,7 @@ class DataSourceCreateRequest(BaseModel):
     def strip_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Source 名稱不可為空白")
+            raise ValueError("Source name must not be blank")
         return cleaned
 
     @field_validator("actions")
@@ -71,7 +73,7 @@ class DataResourceCreateRequest(BaseModel):
     def strip_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Resource 名稱不可為空白")
+            raise ValueError("Resource name must not be blank")
         return cleaned
 
 
@@ -83,7 +85,7 @@ class DataDocumentCreateRequest(BaseModel):
     def strip_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Document 名稱不可為空白")
+            raise ValueError("Document name must not be blank")
         return cleaned
 
 
@@ -100,7 +102,7 @@ class DataGrantCreateRequest(BaseModel):
             self.subject_id = "*"
             return self
         if not self.subject_id or not self.subject_id.strip():
-            raise ValueError("必須指定 User ID、Group ID 或 APP ID")
+            raise ValueError("A User ID, Group ID, or APP ID must be specified")
         self.subject_id = self.subject_id.strip()
         return self
 

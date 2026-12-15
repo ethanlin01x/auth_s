@@ -63,7 +63,7 @@ async def create_user(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"帳號 '{payload.username}' 已存在",
+            detail=f"Account '{payload.username}' already exists",
         )
 
     user = User(
@@ -78,7 +78,7 @@ async def create_user(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"帳號 '{payload.username}' 已存在",
+            detail=f"Account '{payload.username}' already exists",
         ) from exc
 
     await db.refresh(user)
@@ -95,7 +95,7 @@ async def update_user(
     if user_id == current_user.id and not payload.is_admin:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="無法移除自己目前的 Admin 權限",
+            detail="You cannot revoke your own Admin privileges",
         )
 
     user = await db.scalar(
@@ -104,7 +104,7 @@ async def update_user(
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到該使用者",
+            detail="User not found",
         )
 
     user.is_admin = payload.is_admin
@@ -123,21 +123,24 @@ async def delete_user(
     if user_id == current_user.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="無法移除目前登入中的帳號",
+            detail="You cannot remove the currently logged-in account",
         )
 
     user = await db.scalar(select(User).where(User.id == user_id))
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="找不到該使用者",
+            detail="User not found",
         )
 
     owned_app = await db.scalar(select(App).where(App.owner_id == user_id).limit(1))
     if owned_app is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"該使用者仍為 APP「{owned_app.name}」的 Owner，請先移除相關 APP",
+            detail=(
+                f"This user is still the Owner of APP '{owned_app.name}'; "
+                "remove the related APP first"
+            ),
         )
 
     owned_source = await db.scalar(
@@ -146,7 +149,10 @@ async def delete_user(
     if owned_source is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"該使用者仍為資料 Source「{owned_source.name}」的 Owner，請先移除相關 Source",
+            detail=(
+                f"This user is still the Owner of data Source '{owned_source.name}'; "
+                "remove the related Source first"
+            ),
         )
 
     await db.execute(
