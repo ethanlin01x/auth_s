@@ -95,6 +95,52 @@ async def touch_relationship(
         )
 
 
+async def delete_relationship(
+    client: AsyncClient | None,
+    resource_type: str,
+    resource_id: str,
+    relation: str,
+    subject_type: str,
+    subject_id: str,
+) -> None:
+    """Idempotently delete a single SpiceDB relationship tuple (best-effort)."""
+    if client is None:
+        return
+    try:
+        await client.WriteRelationships(
+            WriteRelationshipsRequest(
+                updates=[
+                    RelationshipUpdate(
+                        operation=RelationshipUpdate.Operation.OPERATION_DELETE,
+                        relationship=Relationship(
+                            resource=ObjectReference(
+                                object_type=resource_type,
+                                object_id=resource_id,
+                            ),
+                            relation=relation,
+                            subject=SubjectReference(
+                                object=ObjectReference(
+                                    object_type=subject_type,
+                                    object_id=subject_id,
+                                )
+                            ),
+                        ),
+                    )
+                ]
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to delete SpiceDB relationship %s:%s#%s@%s:%s: %s",
+            resource_type,
+            resource_id,
+            relation,
+            subject_type,
+            subject_id,
+            exc,
+        )
+
+
 async def delete_resource_relationships(
     client: AsyncClient | None,
     resource_type: str,

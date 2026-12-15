@@ -5,16 +5,31 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.models.app import App
 from app.models.user import User
-from app.schemas.auth import UserCreateRequest, UserResponse
+from app.schemas.auth import GroupSummary, UserCreateRequest, UserResponse
 from app.spicedb.client import delete_subject_relationships
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+def _to_user_response(user: User, include_groups: bool = True) -> UserResponse:
+    groups = (
+        [GroupSummary(id=group.id, name=group.name) for group in user.groups]
+        if include_groups
+        else []
+    )
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        created_at=user.created_at,
+        groups=groups,
+    )
 
 
 @router.get("", response_model=list[UserResponse])
@@ -22,8 +37,10 @@ async def list_users(
     _current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[UserResponse]:
-    result = await db.scalars(select(User).order_by(User.created_at.asc()))
-    return [UserResponse.model_validate(user) for user in result.all()]
+    result = await db.scalars(
+        select(User).options(selectinload(User.groups)).order_by(User.created_at.asc())
+    )
+    return [_to_user_response(user) for user in result.all()]
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -54,7 +71,7 @@ async def create_user(
         ) from exc
 
     await db.refresh(user)
-    return UserResponse.model_validate(user)
+    return _to_user_response(user, include_groups=False)
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

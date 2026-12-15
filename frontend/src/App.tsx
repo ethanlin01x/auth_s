@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppManagement } from "@/components/AppManagement";
+import { GroupManagement } from "@/components/GroupManagement";
 import { LoginForm } from "@/components/LoginForm";
 import { UserManagement } from "@/components/UserManagement";
 import {
@@ -13,7 +14,7 @@ import {
   type User,
 } from "@/lib/api";
 
-type ActiveTab = "apps" | "users";
+type ActiveTab = "apps" | "groups" | "users";
 
 function ServicePill({ label, ok }: { label: string; ok: boolean }) {
   return (
@@ -158,6 +159,17 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("groups")}
+            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              activeTab === "groups"
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            群組設定
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("users")}
             className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
               activeTab === "users"
@@ -177,6 +189,8 @@ export default function App() {
             currentUser={currentUser}
             onUnauthorized={handleLogout}
           />
+        ) : activeTab === "groups" ? (
+          <GroupManagement token={token} onUnauthorized={handleLogout} />
         ) : (
           <UserManagement
             token={token}

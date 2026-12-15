@@ -1,10 +1,14 @@
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, String, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.group import Group
 
 
 class User(Base):
@@ -17,4 +21,11 @@ class User(Base):
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
         nullable=False,
+    )
+
+    groups: Mapped[list["Group"]] = relationship(
+        "Group",
+        secondary="group_members",
+        order_by="Group.name",
+        back_populates="members",
     )

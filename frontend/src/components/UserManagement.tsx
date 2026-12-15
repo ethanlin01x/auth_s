@@ -1,5 +1,15 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { ApiError, createUser, deleteUser, listUsers, type User } from "@/lib/api";
+import {
+  addGroupMember,
+  ApiError,
+  createUser,
+  deleteUser,
+  listGroups,
+  listUsers,
+  removeGroupMember,
+  type GroupItem,
+  type User,
+} from "@/lib/api";
 
 interface UserManagementProps {
   token: string;
@@ -23,6 +33,7 @@ function formatDateTime(iso: string): string {
 
 export function UserManagement({ token, currentUser, onUnauthorized }: UserManagementProps) {
   const [users, setUsers] = useState<User[]>([]);
+  const [groups, setGroups] = useState<GroupItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -34,13 +45,15 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [updatingGroupKey, setUpdatingGroupKey] = useState<string | null>(null);
 
-  const loadUsers = useCallback(async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setListError(null);
     try {
-      const data = await listUsers(token);
-      setUsers(data);
+      const [usersData, groupsData] = await Promise.all([listUsers(token), listGroups(token)]);
+      setUsers(usersData);
+      setGroups(groupsData);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onUnauthorized();
@@ -53,8 +66,8 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
   }, [token, onUnauthorized]);
 
   useEffect(() => {
-    void loadUsers();
-  }, [loadUsers]);
+    void loadData();
+  }, [loadData]);
 
   const handleCreateUser = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -97,6 +110,70 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
       setListError(err instanceof Error ? err.message : "移除使用者失敗");
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleAssignGroup = async (user: User, groupId: string) => {
+    if (!groupId) {
+      return;
+    }
+    const targetGroup = groups.find((g) => g.id === groupId);
+    if (!targetGroup) {
+      return;
+    }
+    setNotice(null);
+    setListError(null);
+    setUpdatingGroupKey(`add:${user.id}:${groupId}`);
+
+    try {
+      await addGroupMember(token, groupId, user.id);
+      setUsers((prev) =>
+        prev.map((item) =>
+          item.id === user.id
+            ? {
+                ...item,
+                groups: [...item.groups, { id: targetGroup.id, name: targetGroup.name }].sort(
+                  (a, b) => a.name.localeCompare(b.name),
+                ),
+              }
+            : item,
+        ),
+      );
+      setNotice(`已將「${user.username}」加入 Group「${targetGroup.name}」`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setListError(err instanceof Error ? err.message : "設定使用者 Group 失敗");
+    } finally {
+      setUpdatingGroupKey(null);
+    }
+  };
+
+  const handleRemoveGroup = async (user: User, groupId: string, groupName: string) => {
+    setNotice(null);
+    setListError(null);
+    setUpdatingGroupKey(`remove:${user.id}:${groupId}`);
+
+    try {
+      await removeGroupMember(token, groupId, user.id);
+      setUsers((prev) =>
+        prev.map((item) =>
+          item.id === user.id
+            ? { ...item, groups: item.groups.filter((g) => g.id !== groupId) }
+            : item,
+        ),
+      );
+      setNotice(`已將「${user.username}」移出 Group「${groupName}」`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setListError(err instanceof Error ? err.message : "移除使用者 Group 失敗");
+    } finally {
+      setUpdatingGroupKey(null);
     }
   };
 
@@ -171,11 +248,13 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
         <div className="mb-4 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-white">使用者清單</h2>
-            <p className="mt-1 text-xs text-slate-400">共 {users.length} 位使用者</p>
+            <p className="mt-1 text-xs text-slate-400">
+              共 {users.length} 位使用者，可直接管理各使用者所屬 Group
+            </p>
           </div>
           <button
             type="button"
-            onClick={() => void loadUsers()}
+            onClick={() => void loadData()}
             disabled={loading}
             className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
           >
@@ -194,7 +273,7 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
             <thead>
               <tr className="border-b border-slate-800 bg-slate-950/70 text-xs uppercase tracking-wider text-slate-400">
                 <th className="px-4 py-3 font-medium">帳號</th>
-                <th className="px-4 py-3 font-medium">User ID</th>
+                <th className="px-4 py-3 font-medium">所屬 Group</th>
                 <th className="px-4 py-3 font-medium">建立時間</th>
                 <th className="px-4 py-3 text-right font-medium">操作</th>
               </tr>
@@ -217,6 +296,8 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                   const isSelf = user.id === currentUser.id;
                   const isConfirming = confirmDeleteId === user.id;
                   const isDeleting = deletingId === user.id;
+                  const assignedGroupIds = new Set(user.groups.map((g) => g.id));
+                  const availableGroups = groups.filter((g) => !assignedGroupIds.has(g.id));
 
                   return (
                     <tr key={user.id} className="bg-slate-950/30 transition hover:bg-slate-900/60">
@@ -229,8 +310,57 @@ export function UserManagement({ token, currentUser, onUnauthorized }: UserManag
                             </span>
                           )}
                         </div>
+                        <p className="mt-0.5 font-mono text-[11px] font-normal text-slate-500">
+                          {user.id}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-400">{user.id}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {user.groups.map((group) => {
+                            const isBusy =
+                              updatingGroupKey === `remove:${user.id}:${group.id}`;
+                            return (
+                              <span
+                                key={group.id}
+                                className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-200"
+                              >
+                                <span>{group.name}</span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleRemoveGroup(user, group.id, group.name)
+                                  }
+                                  title={`將 ${user.username} 移出 ${group.name}`}
+                                  className="rounded-full px-1 text-indigo-300 transition hover:bg-indigo-500/30 hover:text-white disabled:opacity-50"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            );
+                          })}
+                          {availableGroups.length > 0 ? (
+                            <select
+                              aria-label={`為 ${user.username} 新增 Group`}
+                              value=""
+                              disabled={updatingGroupKey?.startsWith(`add:${user.id}:`) ?? false}
+                              onChange={(e) => void handleAssignGroup(user, e.target.value)}
+                              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs text-slate-300 outline-none transition hover:border-indigo-500 focus:border-indigo-500"
+                            >
+                              <option value="">+ 加入 Group</option>
+                              {availableGroups.map((group) => (
+                                <option key={group.id} value={group.id}>
+                                  {group.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : user.groups.length === 0 ? (
+                            <span className="text-xs text-slate-500">
+                              {groups.length === 0 ? "尚未建立 Group" : "無"}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
                       <td className="px-4 py-3 text-xs text-slate-400">
                         {formatDateTime(user.created_at)}
                       </td>

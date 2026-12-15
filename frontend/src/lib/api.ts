@@ -11,10 +11,28 @@ export interface HealthResponse {
   spicedb: ServiceStatus;
 }
 
+export interface GroupSummary {
+  id: string;
+  name: string;
+}
+
 export interface User {
   id: string;
   username: string;
   created_at: string;
+  groups: GroupSummary[];
+}
+
+export interface GroupMember {
+  id: string;
+  username: string;
+}
+
+export interface GroupItem {
+  id: string;
+  name: string;
+  created_at: string;
+  members: GroupMember[];
 }
 
 export interface AppItem {
@@ -141,4 +159,50 @@ export function createApp(token: string, name: string, ownerId: string): Promise
 
 export function deleteApp(token: string, appId: string): Promise<void> {
   return requestJson<void>(`/api/v1/apps/${appId}`, { method: "DELETE" }, token);
+}
+
+export function listGroups(token: string): Promise<GroupItem[]> {
+  return requestJson<GroupItem[]>("/api/v1/groups", { method: "GET" }, token);
+}
+
+export function createGroup(token: string, name: string): Promise<GroupItem> {
+  return requestJson<GroupItem>(
+    "/api/v1/groups",
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteGroup(token: string, groupId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/groups/${groupId}`, { method: "DELETE" }, token);
+}
+
+export function addGroupMember(
+  token: string,
+  groupId: string,
+  userId: string,
+): Promise<GroupItem> {
+  return requestJson<GroupItem>(
+    `/api/v1/groups/${groupId}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    },
+    token,
+  );
+}
+
+export function removeGroupMember(
+  token: string,
+  groupId: string,
+  userId: string,
+): Promise<void> {
+  return requestJson<void>(
+    `/api/v1/groups/${groupId}/members/${userId}`,
+    { method: "DELETE" },
+    token,
+  );
 }
