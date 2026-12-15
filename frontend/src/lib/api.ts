@@ -188,6 +188,27 @@ export interface UserDataPermissionsResponse {
   actions: DataActionDecision[];
 }
 
+export interface DataPermissionCheckResponse {
+  mode: EvaluationMode;
+  user_id: string | null;
+  user: string | null;
+  is_external: boolean;
+  app_id: string | null;
+  app_name: string | null;
+  intersection_mode: boolean;
+  target_type: DataTargetType;
+  target_id: string;
+  path: string;
+  action: string;
+  action_exists: boolean;
+  allowed: boolean;
+  user_allowed: boolean | null;
+  app_allowed: boolean | null;
+  engine: string;
+  sources: DataGrantSource[];
+  app_sources: DataGrantSource[];
+}
+
 export interface UserDataDocumentPermissions {
   id: string;
   name: string;
@@ -605,6 +626,26 @@ export function fetchUserDataPermissions(
   return requestJson<UserDataPermissionsResponse>(
     `/api/v1/pdp/data/permissions?${params.toString()}`,
     { method: "GET" },
+    token,
+  );
+}
+
+export function checkDataPermission(
+  token: string,
+  payload: {
+    user?: string;
+    app_id?: string;
+    target_type: DataTargetType;
+    target_id: string;
+    action: string;
+  },
+): Promise<DataPermissionCheckResponse> {
+  return requestJson<DataPermissionCheckResponse>(
+    "/api/v1/pdp/data/check",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
     token,
   );
 }

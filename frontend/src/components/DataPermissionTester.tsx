@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DataObjectPermissionTester } from "@/components/DataObjectPermissionTester";
 import {
   ApiError,
   fetchAppDataInventory,
@@ -23,6 +24,7 @@ interface DataPermissionTesterProps {
 }
 
 type TesterSubjectMode = "combined" | "user" | "app";
+type TesterViewMode = "list" | "object";
 
 const LEVEL_LABEL: Record<DataTargetType, string> = {
   source: "Source",
@@ -155,6 +157,7 @@ export function DataPermissionTester({
   currentUser,
   onUnauthorized,
 }: DataPermissionTesterProps) {
+  const [viewMode, setViewMode] = useState<TesterViewMode>("list");
   const [subjectMode, setSubjectMode] = useState<TesterSubjectMode>("combined");
 
   const [sourceOptions, setSourceOptions] = useState<DataSourceItem[]>([]);
@@ -379,7 +382,51 @@ export function DataPermissionTester({
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      {/* Sub-navigation: List API vs Single Object Permission / Check API */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
+        <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("list")}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
+              viewMode === "list"
+                ? "bg-indigo-600 text-white"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            權限清單測試（List API）
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("object")}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
+              viewMode === "object"
+                ? "bg-indigo-600 text-white"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            單一 Object 權限測試（Permissions / Check API）
+          </button>
+        </div>
+
+        <p className="text-xs text-slate-400">
+          {viewMode === "list"
+            ? "盤點主體可存取的所有資料資產"
+            : "查詢對指定 Object 可執行的所有 Actions 與 Check API 判定"}
+        </p>
+      </div>
+
+      {viewMode === "object" ? (
+        <DataObjectPermissionTester
+          token={token}
+          currentUser={currentUser}
+          sourceOptions={sourceOptions}
+          appOptions={appOptions}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : (
+        <>
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-white">資料權限綜合測試</h2>
@@ -849,6 +896,8 @@ export function DataPermissionTester({
           </div>
         </section>
       ) : null}
+        </>
+      )}
     </div>
   );
 }
