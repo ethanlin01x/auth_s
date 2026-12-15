@@ -62,6 +62,21 @@ export interface AppItem {
   actions: AppActionItem[];
 }
 
+export interface AppApiKeyItem {
+  id: string;
+  app_id: string;
+  name: string;
+  key_prefix: string;
+  is_active: boolean;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface AppApiKeyCreateResponse extends AppApiKeyItem {
+  api_key: string;
+}
+
 export interface ActionDecision {
   id: string;
   name: string;
@@ -518,6 +533,37 @@ export function unbindGroupFromAction(
 ): Promise<void> {
   return requestJson<void>(
     `/api/v1/apps/${appId}/actions/${actionId}/groups/${groupId}`,
+    { method: "DELETE" },
+    token,
+  );
+}
+
+export function listAppApiKeys(token: string, appId: string): Promise<AppApiKeyItem[]> {
+  return requestJson<AppApiKeyItem[]>(`/api/v1/apps/${appId}/api-keys`, { method: "GET" }, token);
+}
+
+export function createAppApiKey(
+  token: string,
+  appId: string,
+  name: string,
+  expiresInDays?: number | null,
+): Promise<AppApiKeyCreateResponse> {
+  return requestJson<AppApiKeyCreateResponse>(
+    `/api/v1/apps/${appId}/api-keys`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        ...(expiresInDays ? { expires_in_days: expiresInDays } : {}),
+      }),
+    },
+    token,
+  );
+}
+
+export function revokeAppApiKey(token: string, appId: string, keyId: string): Promise<void> {
+  return requestJson<void>(
+    `/api/v1/apps/${appId}/api-keys/${keyId}`,
     { method: "DELETE" },
     token,
   );

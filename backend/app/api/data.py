@@ -7,7 +7,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import ensure_owner_or_admin, get_current_user, require_admin
+from app.api.deps import (
+    AuthPrincipal,
+    ensure_owner_or_admin,
+    get_auth_principal,
+    require_admin,
+)
 from app.db.session import get_db
 from app.models.app import App
 from app.models.data import (
@@ -38,16 +43,23 @@ from app.schemas.data import (
     GlobalDataActionResponse,
 )
 from app.spicedb.client import (
+    check_bulk_resource_permissions,
     data_permission_slot_id,
     delete_relationship,
     delete_resource_relationships,
     delete_subject_relationships,
+    lookup_allowed_data_permissions,
     to_external_spicedb_subject_id,
     touch_relationship,
     touch_relationships_batch,
 )
 
 router = APIRouter(prefix="/data", tags=["data"])
+
+WRITE_DATA_ACTIONS: tuple[str, ...] = ("write", "insert", "manage")
+DELETE_DATA_ACTIONS: tuple[str, ...] = ("delete", "manage")
+MANAGE_WRITE_DATA_ACTIONS: tuple[str, ...] = ("manage", "write")
+MANAGE_DELETE_DATA_ACTIONS: tuple[str, ...] = ("manage", "delete")
 
 
 def _to_action_response(
@@ -251,9 +263,131 @@ async def _serialize_grants(
     return responses
 
 
+async def _ensure_principal_data_access(
+    principal: AuthPrincipal,
+    source: DataSource,
+    target_type: DataTargetType,
+    target_id: UUID,
+    request: Request,
+    db: AsyncSession,
+    required_actions: tuple[str, ...] | None = None,
+    resource: DataResource | None = None,
+    doc: DataDocument | None = None,
+) -> None:
+    """Enforce either Console User RBAC (Admin/Owner) or APP API Key SpiceDB permission."""
+    if principal.user is not None:
+        ensure_owner_or_admin(principal.user, source.owner_id, "資料 Source")
+        return
+
+    assert principal.app is not None
+    app_obj = principal.app
+
+    if required_actions is None:
+        candidate_actions = list(source.actions)
+    else:
+        required_set = set(required_actions)
+        candidate_actions = [a for a in source.actions if a.name in required_set]
+
+    if not candidate_actions:
+        needed = " / ".join(required_actions) if required_actions else "任意資料"
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"APP「{app_obj.name}」無權執行此操作（需要 {needed} 權限）",
+        )
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    slot_ids = [
+        data_permission_slot_id(target_type, str(target_id), str(act.id))
+        for act in candidate_actions
+    ]
+    spicedb_decisions = await check_bulk_resource_permissions(
+        spicedb,
+        resource_type="data_permission",
+        resource_ids=slot_ids,
+        permission="allowed",
+        user_id=str(app_obj.id),
+        subject_type="app",
+    )
+
+    if spicedb_decisions is not None:
+        allowed = any(spicedb_decisions.values())
+    else:
+        lineage_conditions = [
+            (DataGrant.target_type == "source") & (DataGrant.target_id == source.id),
+        ]
+        if resource is not None:
+            lineage_conditions.append(
+                (DataGrant.target_type == "resource") & (DataGrant.target_id == resource.id)
+            )
+        if doc is not None:
+            lineage_conditions.append(
+                (DataGrant.target_type == "document") & (DataGrant.target_id == doc.id)
+            )
+        candidate_action_ids = [a.id for a in candidate_actions]
+        matched_grant = await db.scalar(
+            select(DataGrant.id)
+            .where(
+                DataGrant.subject_type == "app",
+                DataGrant.subject_id == str(app_obj.id),
+                DataGrant.action_id.in_(candidate_action_ids),
+                or_(*lineage_conditions),
+            )
+            .limit(1)
+        )
+        allowed = matched_grant is not None
+
+    if not allowed:
+        needed = " / ".join(required_actions) if required_actions else "任意資料"
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"APP「{app_obj.name}」無權對目標節點執行此操作（需要 {needed} 權限）",
+        )
+
+
+def _filter_sources_for_app(
+    sources: list[DataSource],
+    allowed_nodes: set[tuple[str, str]],
+    global_names: set[str],
+) -> list[DataSourceResponse]:
+    filtered: list[DataSourceResponse] = []
+    for source in sources:
+        src_allowed = ("source", str(source.id)) in allowed_nodes
+        res_items: list[DataResourceResponse] = []
+        for res in source.resources:
+            res_allowed = src_allowed or ("resource", str(res.id)) in allowed_nodes
+            doc_items = [
+                _to_document_response(doc)
+                for doc in res.documents
+                if res_allowed or ("document", str(doc.id)) in allowed_nodes
+            ]
+            if res_allowed or doc_items:
+                res_items.append(
+                    DataResourceResponse(
+                        id=res.id,
+                        source_id=res.source_id,
+                        name=res.name,
+                        created_at=res.created_at,
+                        documents=doc_items,
+                    )
+                )
+        if src_allowed or res_items:
+            filtered.append(
+                DataSourceResponse(
+                    id=source.id,
+                    name=source.name,
+                    owner_id=source.owner_id,
+                    owner_username=source.owner.username,
+                    created_at=source.created_at,
+                    actions=[_to_action_response(a, global_names) for a in source.actions],
+                    resources=res_items,
+                )
+            )
+    return filtered
+
+
 @router.get("/global-actions", response_model=list[GlobalDataActionResponse])
 async def list_global_data_actions(
-    _current_user: Annotated[User, Depends(get_current_user)],
+    _principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[GlobalDataActionResponse]:
     actions = (
@@ -398,7 +532,8 @@ async def delete_global_data_action(
 
 @router.get("/sources", response_model=list[DataSourceResponse])
 async def list_data_sources(
-    current_user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[DataSourceResponse]:
     global_names = await _get_global_action_names(db)
@@ -411,10 +546,41 @@ async def list_data_sources(
         )
         .order_by(DataSource.name.asc())
     )
-    if not current_user.is_admin:
-        stmt = stmt.where(DataSource.owner_id == current_user.id)
-    result = await db.scalars(stmt)
-    return [_to_source_response(source, global_names) for source in result.all()]
+    if principal.user is not None:
+        if not principal.user.is_admin:
+            stmt = stmt.where(DataSource.owner_id == principal.user.id)
+        result = await db.scalars(stmt)
+        return [_to_source_response(source, global_names) for source in result.all()]
+
+    assert principal.app is not None
+    all_sources = list((await db.scalars(stmt)).all())
+    app_id_str = str(principal.app.id)
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    allowed_slots = await lookup_allowed_data_permissions(
+        spicedb,
+        subject_id=app_id_str,
+        subject_type="app",
+    )
+    allowed_nodes: set[tuple[str, str]] = set()
+    if allowed_slots is not None:
+        for slot in allowed_slots:
+            parts = slot.split("/")
+            if len(parts) == 3:
+                allowed_nodes.add((parts[0], parts[1]))
+    else:
+        grants = (
+            await db.scalars(
+                select(DataGrant).where(
+                    DataGrant.subject_type == "app",
+                    DataGrant.subject_id == app_id_str,
+                )
+            )
+        ).all()
+        for grant in grants:
+            allowed_nodes.add((grant.target_type, str(grant.target_id)))
+
+    return _filter_sources_for_app(all_sources, allowed_nodes, global_names)
 
 
 @router.post("/sources", response_model=DataSourceResponse, status_code=status.HTTP_201_CREATED)
@@ -553,17 +719,28 @@ async def create_data_source_action(
     source_id: UUID,
     payload: DataSourceActionCreateRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataSourceActionResponse:
     source = await db.scalar(
         select(DataSource)
-        .options(selectinload(DataSource.resources).selectinload(DataResource.documents))
+        .options(
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
         .where(DataSource.id == source_id)
     )
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=source,
+        target_type="source",
+        target_id=source.id,
+        request=request,
+        db=db,
+        required_actions=MANAGE_WRITE_DATA_ACTIONS,
+    )
 
     existing = await db.scalar(
         select(DataSourceAction).where(
@@ -617,17 +794,28 @@ async def delete_data_source_action(
     source_id: UUID,
     action_id: UUID,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     source = await db.scalar(
         select(DataSource)
-        .options(selectinload(DataSource.resources).selectinload(DataResource.documents))
+        .options(
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
         .where(DataSource.id == source_id)
     )
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=source,
+        target_type="source",
+        target_id=source.id,
+        request=request,
+        db=db,
+        required_actions=MANAGE_DELETE_DATA_ACTIONS,
+    )
 
     action = await db.scalar(
         select(DataSourceAction).where(
@@ -662,7 +850,7 @@ async def create_data_resource(
     source_id: UUID,
     payload: DataResourceCreateRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataResourceResponse:
     source = await db.scalar(
@@ -672,7 +860,15 @@ async def create_data_resource(
     )
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=source,
+        target_type="source",
+        target_id=source.id,
+        request=request,
+        db=db,
+        required_actions=WRITE_DATA_ACTIONS,
+    )
 
     existing = await db.scalar(
         select(DataResource).where(
@@ -720,7 +916,7 @@ async def create_data_resource(
 async def delete_data_resource(
     resource_id: UUID,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     resource = await db.scalar(
@@ -733,7 +929,16 @@ async def delete_data_resource(
     )
     if resource is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
-    ensure_owner_or_admin(current_user, resource.source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=resource.source,
+        target_type="resource",
+        target_id=resource.id,
+        request=request,
+        db=db,
+        required_actions=DELETE_DATA_ACTIONS,
+        resource=resource,
+    )
 
     doc_ids = [doc.id for doc in resource.documents]
     action_ids = [str(action.id) for action in resource.source.actions]
@@ -769,7 +974,7 @@ async def create_data_document(
     resource_id: UUID,
     payload: DataDocumentCreateRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataDocumentResponse:
     resource = await db.scalar(
@@ -779,7 +984,16 @@ async def create_data_document(
     )
     if resource is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
-    ensure_owner_or_admin(current_user, resource.source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=resource.source,
+        target_type="resource",
+        target_id=resource.id,
+        request=request,
+        db=db,
+        required_actions=WRITE_DATA_ACTIONS,
+        resource=resource,
+    )
 
     existing = await db.scalar(
         select(DataDocument).where(
@@ -827,7 +1041,7 @@ async def create_data_document(
 async def delete_data_document(
     document_id: UUID,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     doc = await db.scalar(
@@ -841,7 +1055,17 @@ async def delete_data_document(
     )
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Document")
-    ensure_owner_or_admin(current_user, doc.resource.source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=doc.resource.source,
+        target_type="document",
+        target_id=doc.id,
+        request=request,
+        db=db,
+        required_actions=DELETE_DATA_ACTIONS,
+        resource=doc.resource,
+        doc=doc,
+    )
 
     action_ids = [str(action.id) for action in doc.resource.source.actions]
     slot_ids = [data_permission_slot_id("document", str(doc.id), aid) for aid in action_ids]
@@ -864,11 +1088,22 @@ async def delete_data_document(
 async def list_data_grants(
     target_type: Annotated[DataTargetType, Query()],
     target_id: Annotated[UUID, Query()],
-    current_user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataNodeGrantsResponse:
     source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=source,
+        target_type=target_type,
+        target_id=target_id,
+        request=request,
+        db=db,
+        required_actions=None,
+        resource=resource,
+        doc=doc,
+    )
 
     target_names: dict[tuple[str, UUID], str] = {("source", source.id): source.name}
     lineage_conditions = [(DataGrant.target_type == "source") & (DataGrant.target_id == source.id)]
@@ -910,13 +1145,19 @@ async def list_data_grants(
 @router.get("/grants/by-app/{app_id}", response_model=list[DataGrantResponse])
 async def list_app_data_grants(
     app_id: UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[DataGrantResponse]:
     app_obj = await db.scalar(select(App).where(App.id == app_id))
     if app_obj is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
-    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+    if principal.user is not None:
+        ensure_owner_or_admin(principal.user, app_obj.owner_id, " APP")
+    elif principal.app is not None and principal.app.id != app_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API Key 僅能查詢所屬 APP 的資料授權清單",
+        )
 
     grants = list(
         (
@@ -958,7 +1199,7 @@ async def list_app_data_grants(
 async def create_data_grant(
     payload: DataGrantCreateRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataGrantResponse:
     source, resource, doc = await _resolve_target_lineage(
@@ -966,7 +1207,17 @@ async def create_data_grant(
         payload.target_id,
         db,
     )
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=source,
+        target_type=payload.target_type,
+        target_id=payload.target_id,
+        request=request,
+        db=db,
+        required_actions=MANAGE_WRITE_DATA_ACTIONS,
+        resource=resource,
+        doc=doc,
+    )
 
     action = next((a for a in source.actions if a.id == payload.action_id), None)
     if action is None:
@@ -1087,15 +1338,28 @@ async def create_data_grant(
 async def delete_data_grant(
     grant_id: UUID,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     grant = await db.scalar(select(DataGrant).where(DataGrant.id == grant_id))
     if grant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該授權規則")
-    source = await db.scalar(select(DataSource).where(DataSource.id == grant.source_id))
-    if source is not None:
-        ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    source, resource, doc = await _resolve_target_lineage(
+        grant.target_type,  # type: ignore[arg-type]
+        grant.target_id,
+        db,
+    )
+    await _ensure_principal_data_access(
+        principal=principal,
+        source=source,
+        target_type=grant.target_type,  # type: ignore[arg-type]
+        target_id=grant.target_id,
+        request=request,
+        db=db,
+        required_actions=MANAGE_DELETE_DATA_ACTIONS,
+        resource=resource,
+        doc=doc,
+    )
 
     slot_id = data_permission_slot_id(grant.target_type, str(grant.target_id), str(grant.action_id))
     is_external_user = False

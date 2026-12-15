@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -8,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import ensure_owner_or_admin, get_current_user, require_admin
+from app.core.security import generate_app_api_key
 from app.db.session import get_db
-from app.models.app import App, AppAction, AppActionGroup
+from app.models.app import App, AppAction, AppActionGroup, AppApiKey
 from app.models.data import DataGrant
 from app.models.group import Group
 from app.models.user import User
@@ -18,6 +20,9 @@ from app.schemas.app import (
     AppActionGroupBindRequest,
     AppActionResponse,
     AppActionUpdateRequest,
+    AppApiKeyCreateRequest,
+    AppApiKeyCreateResponse,
+    AppApiKeyResponse,
     AppCreateRequest,
     AppOptionResponse,
     AppResponse,
@@ -538,4 +543,110 @@ async def unbind_group_from_action(
         subject_id=str(group_id),
         subject_relation="member",
     )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _to_api_key_response(key: AppApiKey) -> AppApiKeyResponse:
+    return AppApiKeyResponse(
+        id=key.id,
+        app_id=key.app_id,
+        name=key.name,
+        key_prefix=key.key_prefix,
+        is_active=key.is_active,
+        expires_at=key.expires_at,
+        last_used_at=key.last_used_at,
+        created_at=key.created_at,
+    )
+
+
+@router.get("/{app_id}/api-keys", response_model=list[AppApiKeyResponse])
+async def list_app_api_keys(
+    app_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[AppApiKeyResponse]:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
+    keys = (
+        await db.scalars(
+            select(AppApiKey)
+            .where(AppApiKey.app_id == app_id)
+            .order_by(AppApiKey.created_at.desc())
+        )
+    ).all()
+    return [_to_api_key_response(k) for k in keys]
+
+
+@router.post(
+    "/{app_id}/api-keys",
+    response_model=AppApiKeyCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_app_api_key(
+    app_id: UUID,
+    payload: AppApiKeyCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppApiKeyCreateResponse:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
+    raw_key, key_prefix, key_hash = generate_app_api_key()
+    expires_at = (
+        datetime.now(UTC) + timedelta(days=payload.expires_in_days)
+        if payload.expires_in_days is not None
+        else None
+    )
+
+    api_key_row = AppApiKey(
+        app_id=app_id,
+        name=payload.name,
+        key_prefix=key_prefix,
+        key_hash=key_hash,
+        is_active=True,
+        expires_at=expires_at,
+        created_by_user_id=current_user.id,
+    )
+    db.add(api_key_row)
+    await db.commit()
+    await db.refresh(api_key_row)
+
+    return AppApiKeyCreateResponse(
+        id=api_key_row.id,
+        app_id=api_key_row.app_id,
+        name=api_key_row.name,
+        key_prefix=api_key_row.key_prefix,
+        is_active=api_key_row.is_active,
+        expires_at=api_key_row.expires_at,
+        last_used_at=api_key_row.last_used_at,
+        created_at=api_key_row.created_at,
+        api_key=raw_key,
+    )
+
+
+@router.delete("/{app_id}/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_app_api_key(
+    app_id: UUID,
+    key_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+
+    key_row = await db.scalar(
+        select(AppApiKey).where(AppApiKey.id == key_id, AppApiKey.app_id == app_id)
+    )
+    if key_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 API Key")
+
+    await db.delete(key_row)
+    await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -72,3 +72,31 @@ class AppResponse(BaseModel):
     owner_username: str
     created_at: datetime
     actions: list[AppActionResponse] = Field(default_factory=list)
+
+
+class AppApiKeyCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("API Key 名稱不可為空白")
+        return cleaned
+
+
+class AppApiKeyResponse(BaseModel):
+    id: UUID
+    app_id: UUID
+    name: str
+    key_prefix: str
+    is_active: bool
+    expires_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_at: datetime
+
+
+class AppApiKeyCreateResponse(AppApiKeyResponse):
+    api_key: str

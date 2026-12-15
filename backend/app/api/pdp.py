@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.data import _resolve_target_lineage
-from app.api.deps import ensure_owner_or_admin, get_current_user
+from app.api.deps import AuthPrincipal, ensure_owner_or_admin, get_auth_principal
 from app.db.session import get_db
 from app.models.app import App, AppAction
 from app.models.data import DataGrant, DataResource, DataSource
@@ -110,11 +110,43 @@ async def _resolve_subject(
     return None, cleaned, to_external_spicedb_subject_id(cleaned), ext_groups
 
 
+async def _resolve_principal_app(
+    principal: AuthPrincipal,
+    app_id: UUID | None,
+    app_identifier: str | None,
+    db: AsyncSession,
+    required: bool = False,
+) -> App | None:
+    has_app_param = app_id is not None or bool((app_identifier or "").strip())
+    if principal.app is not None:
+        if has_app_param:
+            requested = await _resolve_app(app_id=app_id, app_identifier=app_identifier, db=db)
+            if requested.id != principal.app.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="API Key 僅能查詢所屬 APP 的權限",
+                )
+        return principal.app
+
+    if not has_app_param:
+        if required:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="請提供 app_id 或 app",
+            )
+        return None
+
+    app_obj = await _resolve_app(app_id=app_id, app_identifier=app_identifier, db=db)
+    assert principal.user is not None
+    ensure_owner_or_admin(principal.user, app_obj.owner_id, " APP")
+    return app_obj
+
+
 async def _evaluate_user_app_permissions(
     user_id: UUID | None,
     user_identifier: str | None,
-    app_id: UUID,
-    current_user: User,
+    app_id: UUID | None,
+    principal: AuthPrincipal,
     request: Request,
     db: AsyncSession,
 ) -> UserAppPermissionsResponse:
@@ -124,17 +156,25 @@ async def _evaluate_user_app_permissions(
         db=db,
     )
 
+    resolved_app = await _resolve_principal_app(
+        principal=principal,
+        app_id=app_id,
+        app_identifier=None,
+        db=db,
+        required=True,
+    )
+    assert resolved_app is not None
+
     app_obj = await db.scalar(
         select(App)
         .options(
             selectinload(App.owner),
             selectinload(App.actions).selectinload(AppAction.groups),
         )
-        .where(App.id == app_id)
+        .where(App.id == resolved_app.id)
     )
     if app_obj is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
-    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
 
     user_group_ids = {group.id for group in user_groups}
     action_ids = [str(action.id) for action in app_obj.actions]
@@ -197,10 +237,10 @@ async def _evaluate_user_app_permissions(
 
 @router.get("/permissions", response_model=UserAppPermissionsResponse)
 async def get_user_app_permissions(
-    app_id: Annotated[UUID, Query()],
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    app_id: Annotated[UUID | None, Query()] = None,
     user_id: Annotated[UUID | None, Query()] = None,
     user: Annotated[str | None, Query(max_length=128)] = None,
 ) -> UserAppPermissionsResponse:
@@ -208,7 +248,7 @@ async def get_user_app_permissions(
         user_id=user_id,
         user_identifier=user,
         app_id=app_id,
-        current_user=current_user,
+        principal=principal,
         request=request,
         db=db,
     )
@@ -218,14 +258,14 @@ async def get_user_app_permissions(
 async def check_permission(
     payload: PermissionCheckRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PermissionCheckResponse:
     evaluation = await _evaluate_user_app_permissions(
         user_id=payload.user_id,
         user_identifier=payload.user,
         app_id=payload.app_id,
-        current_user=current_user,
+        principal=principal,
         request=request,
         db=db,
     )
@@ -235,7 +275,7 @@ async def check_permission(
             user_id=evaluation.user.id,
             user=evaluation.user.username,
             is_external=evaluation.user.is_external,
-            app_id=payload.app_id,
+            app_id=evaluation.app.id,
             action=payload.action,
             action_exists=False,
             allowed=False,
@@ -247,7 +287,7 @@ async def check_permission(
         user_id=evaluation.user.id,
         user=evaluation.user.username,
         is_external=evaluation.user.is_external,
-        app_id=payload.app_id,
+        app_id=evaluation.app.id,
         action=matched.name,
         action_exists=True,
         allowed=matched.allowed,
@@ -262,14 +302,21 @@ async def _evaluate_user_data_permissions(
     user_identifier: str | None,
     target_type: DataTargetType,
     target_id: UUID,
-    current_user: User,
+    principal: AuthPrincipal,
     request: Request,
     db: AsyncSession,
     app_id: UUID | None = None,
     app_identifier: str | None = None,
 ) -> UserDataPermissionsResponse:
     has_user = user_id is not None or bool((user_identifier or "").strip())
-    has_app = app_id is not None or bool((app_identifier or "").strip())
+    app_obj = await _resolve_principal_app(
+        principal=principal,
+        app_id=app_id,
+        app_identifier=app_identifier,
+        db=db,
+        required=False,
+    )
+    has_app = app_obj is not None
     if not has_user and not has_app:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -287,16 +334,12 @@ async def _evaluate_user_data_permissions(
             db=db,
         )
 
-    app_obj = (
-        await _resolve_app(app_id=app_id, app_identifier=app_identifier, db=db) if has_app else None
-    )
-    if app_obj is not None:
-        ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
     mode: EvaluationMode = (
         "intersection" if (has_user and has_app) else ("app_only" if has_app else "user_only")
     )
     source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    if principal.user is not None:
+        ensure_owner_or_admin(principal.user, source.owner_id, "資料 Source")
 
     user_group_map = {str(group.id): group.name for group in user_groups}
     internal_user_id_str = str(internal_user.id) if internal_user is not None else None
@@ -464,7 +507,7 @@ async def get_user_data_permissions(
     target_type: Annotated[DataTargetType, Query()],
     target_id: Annotated[UUID, Query()],
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
     user_id: Annotated[UUID | None, Query()] = None,
     user: Annotated[str | None, Query(max_length=128)] = None,
@@ -476,7 +519,7 @@ async def get_user_data_permissions(
         user_identifier=user,
         target_type=target_type,
         target_id=target_id,
-        current_user=current_user,
+        principal=principal,
         request=request,
         db=db,
         app_id=app_id,
@@ -488,7 +531,7 @@ async def get_user_data_permissions(
 async def check_data_permission(
     payload: DataPermissionCheckRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataPermissionCheckResponse:
     evaluation = await _evaluate_user_data_permissions(
@@ -496,7 +539,7 @@ async def check_data_permission(
         user_identifier=payload.user,
         target_type=payload.target_type,
         target_id=payload.target_id,
-        current_user=current_user,
+        principal=principal,
         request=request,
         db=db,
         app_id=payload.app_id,
@@ -595,7 +638,7 @@ def _matching_grant_sources(
 @router.get("/data/user-permissions", response_model=UserDataInventoryResponse)
 async def get_user_data_inventory(
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
     user_id: Annotated[UUID | None, Query()] = None,
     user: Annotated[str | None, Query(max_length=128)] = None,
@@ -606,7 +649,14 @@ async def get_user_data_inventory(
 ) -> UserDataInventoryResponse:
     """List data permissions for User, APP only (when user omitted), or User ∩ APP."""
     has_user = user_id is not None or (user is not None and bool(user.strip()))
-    has_app = app_id is not None or (app is not None and bool(app.strip()))
+    app_obj = await _resolve_principal_app(
+        principal=principal,
+        app_id=app_id,
+        app_identifier=app,
+        db=db,
+        required=False,
+    )
+    has_app = app_obj is not None
     if not has_user and not has_app:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -624,11 +674,6 @@ async def get_user_data_inventory(
             db=db,
         )
 
-    app_obj = (
-        await _resolve_app(app_id=app_id, app_identifier=app, db=db) if has_app else None
-    )
-    if app_obj is not None:
-        ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
     app_id_str = str(app_obj.id) if app_obj is not None else None
     mode: EvaluationMode = (
         "intersection" if (has_user and has_app) else ("app_only" if has_app else "user_only")
@@ -637,10 +682,10 @@ async def get_user_data_inventory(
     user_group_map = {str(group.id): group.name for group in user_groups}
     internal_user_id_str = str(internal_user.id) if internal_user is not None else None
 
-    if source_id is not None and not current_user.is_admin:
+    if source_id is not None and principal.user is not None and not principal.user.is_admin:
         explicit_source = await db.scalar(select(DataSource).where(DataSource.id == source_id))
         if explicit_source is not None:
-            ensure_owner_or_admin(current_user, explicit_source.owner_id, "資料 Source")
+            ensure_owner_or_admin(principal.user, explicit_source.owner_id, "資料 Source")
 
     source_stmt = (
         select(DataSource)
@@ -650,8 +695,8 @@ async def get_user_data_inventory(
         )
         .order_by(DataSource.name.asc())
     )
-    if not current_user.is_admin:
-        source_stmt = source_stmt.where(DataSource.owner_id == current_user.id)
+    if principal.user is not None and not principal.user.is_admin:
+        source_stmt = source_stmt.where(DataSource.owner_id == principal.user.id)
     if source_id is not None:
         source_stmt = source_stmt.where(DataSource.id == source_id)
     sources = list((await db.scalars(source_stmt)).all())
@@ -967,7 +1012,7 @@ def _matching_app_grant_sources(
 @router.get("/data/app-permissions", response_model=AppDataInventoryResponse)
 async def get_app_data_inventory(
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
     app_id: Annotated[UUID | None, Query()] = None,
     app: Annotated[str | None, Query(max_length=128)] = None,
@@ -975,14 +1020,20 @@ async def get_app_data_inventory(
     action: Annotated[str | None, Query(max_length=64)] = None,
 ) -> AppDataInventoryResponse:
     """List all data permissions an APP has across Source > Resource > Document."""
-    app_obj = await _resolve_app(app_id=app_id, app_identifier=app, db=db)
-    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+    app_obj = await _resolve_principal_app(
+        principal=principal,
+        app_id=app_id,
+        app_identifier=app,
+        db=db,
+        required=True,
+    )
+    assert app_obj is not None
     app_id_str = str(app_obj.id)
 
-    if source_id is not None and not current_user.is_admin:
+    if source_id is not None and principal.user is not None and not principal.user.is_admin:
         explicit_source = await db.scalar(select(DataSource).where(DataSource.id == source_id))
         if explicit_source is not None:
-            ensure_owner_or_admin(current_user, explicit_source.owner_id, "資料 Source")
+            ensure_owner_or_admin(principal.user, explicit_source.owner_id, "資料 Source")
 
     source_stmt = (
         select(DataSource)
@@ -992,8 +1043,8 @@ async def get_app_data_inventory(
         )
         .order_by(DataSource.name.asc())
     )
-    if not current_user.is_admin:
-        source_stmt = source_stmt.where(DataSource.owner_id == current_user.id)
+    if principal.user is not None and not principal.user.is_admin:
+        source_stmt = source_stmt.where(DataSource.owner_id == principal.user.id)
     if source_id is not None:
         source_stmt = source_stmt.where(DataSource.id == source_id)
     sources = list((await db.scalars(source_stmt)).all())
@@ -1194,17 +1245,24 @@ async def get_app_data_inventory(
 async def check_app_data_permission(
     payload: AppDataPermissionCheckRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AppDataPermissionCheckResponse:
-    app_obj = await _resolve_app(app_id=payload.app_id, app_identifier=payload.app, db=db)
-    ensure_owner_or_admin(current_user, app_obj.owner_id, " APP")
+    app_obj = await _resolve_principal_app(
+        principal=principal,
+        app_id=payload.app_id,
+        app_identifier=payload.app,
+        db=db,
+        required=True,
+    )
+    assert app_obj is not None
     source, resource, doc = await _resolve_target_lineage(
         payload.target_type,
         payload.target_id,
         db,
     )
-    ensure_owner_or_admin(current_user, source.owner_id, "資料 Source")
+    if principal.user is not None:
+        ensure_owner_or_admin(principal.user, source.owner_id, "資料 Source")
 
     path_parts = [source.name]
     target_names: dict[tuple[str, UUID], str] = {("source", source.id): source.name}

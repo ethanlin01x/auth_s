@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { AppApiKeysPanel } from "@/components/AppApiKeysPanel";
 import { AppDataGrantsPanel } from "@/components/AppDataGrantsPanel";
 import {
   ApiError,
@@ -689,6 +690,22 @@ export function AppManagement({ token, currentUser, onUnauthorized }: AppManagem
                     appId={appItem.id}
                     appName={appItem.name}
                     dataSources={dataSources}
+                    onUnauthorized={onUnauthorized}
+                    onNotice={(msg) => {
+                      setListError(null);
+                      setNotice(msg);
+                    }}
+                    onError={(msg) => {
+                      setNotice(null);
+                      setListError(msg);
+                    }}
+                  />
+
+                  {/* APP API Keys */}
+                  <AppApiKeysPanel
+                    token={token}
+                    appId={appItem.id}
+                    appName={appItem.name}
                     onUnauthorized={onUnauthorized}
                     onNotice={(msg) => {
                       setListError(null);

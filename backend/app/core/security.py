@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -5,6 +7,20 @@ import bcrypt
 import jwt
 
 from app.core.config import Settings, get_settings
+
+API_KEY_PREFIX = "pdp_app_"
+
+
+def generate_app_api_key() -> tuple[str, str, str]:
+    """Generate (raw_key, key_prefix, key_hash) for an APP API Key."""
+    raw_key = f"{API_KEY_PREFIX}{secrets.token_urlsafe(32)}"
+    key_prefix = raw_key[:16]
+    key_hash = hash_api_key(raw_key)
+    return raw_key, key_prefix, key_hash
+
+
+def hash_api_key(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
 def hash_password(password: str) -> str:

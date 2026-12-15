@@ -1,0 +1,304 @@
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  ApiError,
+  createAppApiKey,
+  listAppApiKeys,
+  revokeAppApiKey,
+  type AppApiKeyCreateResponse,
+  type AppApiKeyItem,
+} from "@/lib/api";
+
+interface AppApiKeysPanelProps {
+  token: string;
+  appId: string;
+  appName: string;
+  onUnauthorized: () => void;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}
+
+function formatDateTime(iso: string | null): string {
+  if (!iso) {
+    return "—";
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  return date.toLocaleString("zh-TW", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function isExpired(expiresAt: string | null): boolean {
+  if (!expiresAt) {
+    return false;
+  }
+  const ts = Date.parse(expiresAt);
+  return !Number.isNaN(ts) && ts <= Date.now();
+}
+
+export function AppApiKeysPanel({
+  token,
+  appId,
+  appName,
+  onUnauthorized,
+  onNotice,
+  onError,
+}: AppApiKeysPanelProps) {
+  const [keys, setKeys] = useState<AppApiKeyItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [newKeyName, setNewKeyName] = useState("");
+  const [expiresInDays, setExpiresInDays] = useState<string>("");
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [newlyCreatedKey, setNewlyCreatedKey] = useState<AppApiKeyCreateResponse | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const loadKeys = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await listAppApiKeys(token, appId);
+      setKeys(data);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      onError(err instanceof Error ? err.message : "無法載入 APP API Keys");
+    } finally {
+      setLoading(false);
+    }
+  }, [token, appId, onUnauthorized, onError]);
+
+  useEffect(() => {
+    void loadKeys();
+  }, [loadKeys]);
+
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleaned = newKeyName.trim();
+    if (!cleaned) {
+      return;
+    }
+    setBusyKey("create");
+    setCopied(false);
+    try {
+      const parsedDays = expiresInDays ? Number(expiresInDays) : null;
+      const created = await createAppApiKey(token, appId, cleaned, parsedDays);
+      setKeys((prev) => [created, ...prev]);
+      setNewlyCreatedKey(created);
+      setNewKeyName("");
+      setExpiresInDays("");
+      onNotice(`已為 APP「${appName}」產生 API Key「${created.name}」（請立即複製保存）`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      onError(err instanceof Error ? err.message : "產生 API Key 失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRevoke = async (target: AppApiKeyItem) => {
+    setBusyKey(`revoke:${target.id}`);
+    try {
+      await revokeAppApiKey(token, appId, target.id);
+      setKeys((prev) => prev.filter((k) => k.id !== target.id));
+      if (newlyCreatedKey?.id === target.id) {
+        setNewlyCreatedKey(null);
+      }
+      setConfirmRevokeId(null);
+      onNotice(`已撤銷 APP「${appName}」的 API Key「${target.name}」`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      onError(err instanceof Error ? err.message : "撤銷 API Key 失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCopy = async (rawKey: string) => {
+    try {
+      await navigator.clipboard.writeText(rawKey);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      onError("無法寫入剪貼簿，請手動反白複製");
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-lg border border-slate-800/90 bg-slate-900/40 p-3.5">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div>
+          <h4 className="text-xs font-semibold text-cyan-200">
+            API Keys（供此 APP 呼叫 Data / PDP API 認證使用）
+          </h4>
+          <p className="text-[11px] text-slate-400">
+            帶入 <code className="text-slate-300">X-API-Key: &lt;key&gt;</code> Header 即可存取{" "}
+            <code className="text-slate-300">/api/v1/data/*</code> 與{" "}
+            <code className="text-slate-300">/api/v1/pdp/*</code>，系統會依 SpiceDB 資料權限把關操作
+          </p>
+        </div>
+        <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] text-cyan-200 ring-1 ring-cyan-500/20">
+          {keys.length} 把 Key
+        </span>
+      </div>
+
+      <form
+        onSubmit={(e) => void handleCreate(e)}
+        className="grid gap-2 sm:grid-cols-[1.4fr_0.9fr_auto] sm:items-end"
+      >
+        <input
+          type="text"
+          aria-label={`${appName} API Key 名稱`}
+          required
+          minLength={1}
+          maxLength={100}
+          value={newKeyName}
+          onChange={(e) => setNewKeyName(e.target.value)}
+          placeholder="輸入 Key 用途名稱（例如 prod-etl-worker）"
+          className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-500"
+        />
+
+        <select
+          aria-label={`${appName} API Key 有效期限`}
+          value={expiresInDays}
+          onChange={(e) => setExpiresInDays(e.target.value)}
+          className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-500"
+        >
+          <option value="">永不過期</option>
+          <option value="30">30 天後過期</option>
+          <option value="90">90 天後過期</option>
+          <option value="365">365 天後過期</option>
+        </select>
+
+        <button
+          type="submit"
+          disabled={busyKey === "create" || !newKeyName.trim()}
+          className="rounded-md bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-cyan-500 disabled:opacity-50"
+        >
+          {busyKey === "create" ? "產生中..." : "+ 產生 API Key"}
+        </button>
+      </form>
+
+      {newlyCreatedKey && (
+        <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-amber-200">
+              新產生的 API Key「{newlyCreatedKey.name}」— 此金鑰只會顯示這一次，請妥善保存！
+            </p>
+            <button
+              type="button"
+              onClick={() => setNewlyCreatedKey(null)}
+              className="text-[11px] text-amber-300/80 hover:text-amber-100"
+            >
+              關閉
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 overflow-x-auto rounded border border-amber-500/30 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-amber-100">
+              {newlyCreatedKey.api_key}
+            </code>
+            <button
+              type="button"
+              onClick={() => void handleCopy(newlyCreatedKey.api_key)}
+              className="shrink-0 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-amber-500"
+            >
+              {copied ? "已複製！" : "複製 Key"}
+            </button>
+          </div>
+          <p className="mt-2 font-mono text-[11px] text-slate-300">
+            curl -H &quot;X-API-Key: {newlyCreatedKey.api_key}&quot;
+            http://localhost:8000/api/v1/data/sources
+          </p>
+        </div>
+      )}
+
+      {loading ? (
+        <p className="mt-2.5 text-xs text-slate-500">載入 API Keys 中...</p>
+      ) : keys.length === 0 ? (
+        <p className="mt-2.5 text-xs text-slate-500">此 APP 尚未產生任何 API Key。</p>
+      ) : (
+        <div className="mt-3 divide-y divide-slate-800/70 rounded-md border border-slate-800">
+          {keys.map((key) => {
+            const expired = isExpired(key.expires_at);
+            const isConfirming = confirmRevokeId === key.id;
+            const isRevoking = busyKey === `revoke:${key.id}`;
+
+            return (
+              <div
+                key={key.id}
+                className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/40 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-white">{key.name}</span>
+                    <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200 ring-1 ring-slate-800">
+                      {key.key_prefix}...
+                    </code>
+                    {expired ? (
+                      <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-300 ring-1 ring-rose-500/30">
+                        已過期
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
+                        有效
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    建立於 {formatDateTime(key.created_at)}
+                    {key.expires_at ? ` · 到期：${formatDateTime(key.expires_at)}` : " · 永不過期"}
+                    {key.last_used_at ? ` · 最後使用：${formatDateTime(key.last_used_at)}` : " · 尚未使用"}
+                  </p>
+                </div>
+
+                <div>
+                  {isConfirming ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isRevoking}
+                        onClick={() => void handleRevoke(key)}
+                        className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                      >
+                        {isRevoking ? "撤銷中..." : "確認撤銷"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isRevoking}
+                        onClick={() => setConfirmRevokeId(null)}
+                        className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRevokeId(key.id)}
+                      className="rounded px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15"
+                    >
+                      撤銷
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

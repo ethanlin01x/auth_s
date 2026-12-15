@@ -42,7 +42,7 @@ class UserAppPermissionsResponse(BaseModel):
 class PermissionCheckRequest(BaseModel):
     user_id: UUID | None = None
     user: str | None = Field(default=None, max_length=128)
-    app_id: UUID
+    app_id: UUID | None = None
     action: str = Field(min_length=1, max_length=64)
 
     @field_validator("user")
@@ -150,14 +150,6 @@ class DataPermissionCheckRequest(BaseModel):
             raise ValueError("Action 名稱不可為空白")
         return cleaned
 
-    @model_validator(mode="after")
-    def require_subject_identifier(self) -> "DataPermissionCheckRequest":
-        has_user = self.user_id is not None or self.user is not None
-        has_app = self.app_id is not None or self.app is not None
-        if not has_user and not has_app:
-            raise ValueError("必須至少提供 user / user_id 或 app / app_id")
-        return self
-
 
 class DataPermissionCheckResponse(BaseModel):
     mode: EvaluationMode = "user_only"
@@ -255,12 +247,6 @@ class AppDataPermissionCheckRequest(BaseModel):
         if not cleaned:
             raise ValueError("Action 名稱不可為空白")
         return cleaned
-
-    @model_validator(mode="after")
-    def require_app_identifier(self) -> "AppDataPermissionCheckRequest":
-        if self.app_id is None and self.app is None:
-            raise ValueError("必須提供 app_id 或 app")
-        return self
 
 
 class AppDataPermissionCheckResponse(BaseModel):
