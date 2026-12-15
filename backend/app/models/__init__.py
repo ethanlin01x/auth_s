@@ -1,5 +1,18 @@
 from app.models.app import App, AppAction, AppActionGroup
+from app.models.data import DataDocument, DataGrant, DataResource, DataSource, DataSourceAction
 from app.models.group import Group, GroupMember
 from app.models.user import User
 
-__all__ = ["App", "AppAction", "AppActionGroup", "Group", "GroupMember", "User"]
+__all__ = [
+    "App",
+    "AppAction",
+    "AppActionGroup",
+    "DataDocument",
+    "DataGrant",
+    "DataResource",
+    "DataSource",
+    "DataSourceAction",
+    "Group",
+    "GroupMember",
+    "User",
+]

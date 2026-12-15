@@ -4,24 +4,37 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.data import _resolve_target_lineage
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.app import App, AppAction
+from app.models.data import DataGrant
 from app.models.user import User
 from app.schemas.auth import GroupSummary
+from app.schemas.data import DataTargetType
 from app.schemas.pdp import (
     ActionDecision,
+    DataActionDecision,
+    DataGrantSource,
+    DataPermissionCheckRequest,
+    DataPermissionCheckResponse,
+    DataTargetSummary,
     PdpAppSummary,
     PdpUserSummary,
     PermissionCheckRequest,
     PermissionCheckResponse,
     UserAppPermissionsResponse,
+    UserDataPermissionsResponse,
 )
-from app.spicedb.client import check_bulk_action_permissions
+from app.spicedb.client import (
+    check_bulk_action_permissions,
+    check_bulk_resource_permissions,
+    data_permission_slot_id,
+)
 
 router = APIRouter(prefix="/pdp", tags=["pdp"])
 
@@ -223,4 +236,210 @@ async def check_permission(
         via_public=matched.via_public,
         engine=evaluation.engine,
         granted_by_groups=matched.granted_by_groups,
+    )
+
+
+async def _evaluate_user_data_permissions(
+    user_id: UUID | None,
+    user_identifier: str | None,
+    target_type: DataTargetType,
+    target_id: UUID,
+    request: Request,
+    db: AsyncSession,
+) -> UserDataPermissionsResponse:
+    internal_user, display_name, spicedb_subject_id = await _resolve_subject(
+        user_id=user_id,
+        user_identifier=user_identifier,
+        db=db,
+    )
+    source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
+
+    user_groups = internal_user.groups if internal_user is not None else []
+    user_group_map = {str(group.id): group.name for group in user_groups}
+    internal_user_id_str = str(internal_user.id) if internal_user is not None else None
+
+    target_names: dict[tuple[str, UUID], str] = {("source", source.id): source.name}
+    lineage_conditions = [(DataGrant.target_type == "source") & (DataGrant.target_id == source.id)]
+    path_parts = [source.name]
+    if resource is not None:
+        target_names[("resource", resource.id)] = resource.name
+        lineage_conditions.append(
+            (DataGrant.target_type == "resource") & (DataGrant.target_id == resource.id)
+        )
+        path_parts.append(resource.name)
+    if doc is not None:
+        target_names[("document", doc.id)] = doc.name
+        lineage_conditions.append(
+            (DataGrant.target_type == "document") & (DataGrant.target_id == doc.id)
+        )
+        path_parts.append(doc.name)
+
+    lineage_grants = (
+        await db.scalars(
+            select(DataGrant)
+            .where(or_(*lineage_conditions))
+            .order_by(DataGrant.created_at.asc())
+        )
+    ).all()
+
+    grants_by_action: dict[UUID, list[DataGrant]] = {}
+    for grant in lineage_grants:
+        grants_by_action.setdefault(grant.action_id, []).append(grant)
+
+    slot_map = {
+        action.id: data_permission_slot_id(target_type, str(target_id), str(action.id))
+        for action in source.actions
+    }
+    spicedb = getattr(request.app.state, "spicedb", None)
+    spicedb_decisions = await check_bulk_resource_permissions(
+        spicedb,
+        resource_type="data_permission",
+        resource_ids=list(slot_map.values()),
+        permission="allowed",
+        user_id=spicedb_subject_id,
+    )
+    engine = "spicedb" if spicedb_decisions is not None else "db_fallback"
+
+    decisions: list[DataActionDecision] = []
+    allowed_actions: list[str] = []
+
+    for action in source.actions:
+        matching_sources: list[DataGrantSource] = []
+        for grant in grants_by_action.get(action.id, []):
+            if grant.subject_type == "public":
+                matching_sources.append(
+                    DataGrantSource(
+                        target_type=grant.target_type,  # type: ignore[arg-type]
+                        target_id=grant.target_id,
+                        target_name=target_names.get((grant.target_type, grant.target_id), ""),
+                        subject_type="public",
+                        subject_label="所有人可用 (user:*)",
+                    )
+                )
+            elif grant.subject_type == "user" and grant.subject_id == internal_user_id_str:
+                matching_sources.append(
+                    DataGrantSource(
+                        target_type=grant.target_type,  # type: ignore[arg-type]
+                        target_id=grant.target_id,
+                        target_name=target_names.get((grant.target_type, grant.target_id), ""),
+                        subject_type="user",
+                        subject_label=display_name,
+                    )
+                )
+            elif grant.subject_type == "group" and grant.subject_id in user_group_map:
+                matching_sources.append(
+                    DataGrantSource(
+                        target_type=grant.target_type,  # type: ignore[arg-type]
+                        target_id=grant.target_id,
+                        target_name=target_names.get((grant.target_type, grant.target_id), ""),
+                        subject_type="group",
+                        subject_label=user_group_map[grant.subject_id],
+                    )
+                )
+
+        if spicedb_decisions is not None:
+            allowed = spicedb_decisions.get(slot_map[action.id], False)
+        else:
+            allowed = len(matching_sources) > 0
+
+        if allowed:
+            allowed_actions.append(action.name)
+
+        decisions.append(
+            DataActionDecision(
+                id=action.id,
+                name=action.name,
+                allowed=allowed,
+                sources=matching_sources if allowed else [],
+            )
+        )
+
+    return UserDataPermissionsResponse(
+        user=PdpUserSummary(
+            id=internal_user.id if internal_user is not None else None,
+            username=display_name,
+            is_external=internal_user is None,
+            spicedb_subject=f"user:{spicedb_subject_id}",
+            groups=[GroupSummary(id=g.id, name=g.name) for g in user_groups],
+        ),
+        target=DataTargetSummary(
+            target_type=target_type,
+            target_id=target_id,
+            source_id=source.id,
+            source_name=source.name,
+            resource_id=resource.id if resource is not None else None,
+            resource_name=resource.name if resource is not None else None,
+            document_id=doc.id if doc is not None else None,
+            document_name=doc.name if doc is not None else None,
+            path=" / ".join(path_parts),
+        ),
+        engine=engine,
+        allowed_actions=allowed_actions,
+        actions=decisions,
+    )
+
+
+@router.get("/data/permissions", response_model=UserDataPermissionsResponse)
+async def get_user_data_permissions(
+    target_type: Annotated[DataTargetType, Query()],
+    target_id: Annotated[UUID, Query()],
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user_id: Annotated[UUID | None, Query()] = None,
+    user: Annotated[str | None, Query(max_length=128)] = None,
+) -> UserDataPermissionsResponse:
+    return await _evaluate_user_data_permissions(
+        user_id=user_id,
+        user_identifier=user,
+        target_type=target_type,
+        target_id=target_id,
+        request=request,
+        db=db,
+    )
+
+
+@router.post("/data/check", response_model=DataPermissionCheckResponse)
+async def check_data_permission(
+    payload: DataPermissionCheckRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataPermissionCheckResponse:
+    evaluation = await _evaluate_user_data_permissions(
+        user_id=payload.user_id,
+        user_identifier=payload.user,
+        target_type=payload.target_type,
+        target_id=payload.target_id,
+        request=request,
+        db=db,
+    )
+    matched = next((a for a in evaluation.actions if a.name == payload.action), None)
+    if matched is None:
+        return DataPermissionCheckResponse(
+            user_id=evaluation.user.id,
+            user=evaluation.user.username,
+            is_external=evaluation.user.is_external,
+            target_type=payload.target_type,
+            target_id=payload.target_id,
+            path=evaluation.target.path,
+            action=payload.action,
+            action_exists=False,
+            allowed=False,
+            engine=evaluation.engine,
+            sources=[],
+        )
+
+    return DataPermissionCheckResponse(
+        user_id=evaluation.user.id,
+        user=evaluation.user.username,
+        is_external=evaluation.user.is_external,
+        target_type=payload.target_type,
+        target_id=payload.target_id,
+        path=evaluation.target.path,
+        action=matched.name,
+        action_exists=True,
+        allowed=matched.allowed,
+        engine=evaluation.engine,
+        sources=matched.sources,
     )

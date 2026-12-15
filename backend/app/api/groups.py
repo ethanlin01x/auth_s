@@ -2,13 +2,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
+from app.models.data import DataGrant
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.schemas.group import (
@@ -97,6 +98,12 @@ async def delete_group(
             detail="找不到該 Group",
         )
 
+    await db.execute(
+        delete(DataGrant).where(
+            DataGrant.subject_type == "group",
+            DataGrant.subject_id == str(group_id),
+        )
+    )
     await db.delete(group)
     await db.commit()
 

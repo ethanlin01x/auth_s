@@ -205,15 +205,52 @@ async def delete_subject_relationships(
         )
 
 
-async def check_bulk_action_permissions(
+def data_permission_slot_id(target_type: str, target_id: str, action_id: str) -> str:
+    """Deterministic SpiceDB object_id for a (node, action) permission slot."""
+    return f"{target_type}/{target_id}/{action_id}"
+
+
+async def touch_relationships_batch(
     client: AsyncClient | None,
-    action_ids: list[str],
+    tuples: list[tuple[str, str, str, str, str, str]],
+) -> None:
+    """Batch upsert SpiceDB relationship tuples (best-effort).
+
+    Each tuple is (resource_type, resource_id, relation, subject_type, subject_id, subject_rel).
+    """
+    if client is None or not tuples:
+        return
+    try:
+        updates = [
+            RelationshipUpdate(
+                operation=RelationshipUpdate.Operation.OPERATION_TOUCH,
+                relationship=Relationship(
+                    resource=ObjectReference(object_type=res_type, object_id=res_id),
+                    relation=relation,
+                    subject=SubjectReference(
+                        object=ObjectReference(object_type=subj_type, object_id=subj_id),
+                        optional_relation=subj_rel,
+                    ),
+                ),
+            )
+            for res_type, res_id, relation, subj_type, subj_id, subj_rel in tuples
+        ]
+        await client.WriteRelationships(WriteRelationshipsRequest(updates=updates))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to batch write %d SpiceDB relationships: %s", len(tuples), exc)
+
+
+async def check_bulk_resource_permissions(
+    client: AsyncClient | None,
+    resource_type: str,
+    resource_ids: list[str],
+    permission: str,
     user_id: str,
 ) -> dict[str, bool] | None:
-    """Evaluate app_action#allowed for a user across multiple actions via SpiceDB."""
+    """Evaluate a permission for a user across multiple resources via SpiceDB."""
     if client is None:
         return None
-    if not action_ids:
+    if not resource_ids:
         return {}
 
     subject = SubjectReference(
@@ -221,11 +258,11 @@ async def check_bulk_action_permissions(
     )
     items = [
         CheckBulkPermissionsRequestItem(
-            resource=ObjectReference(object_type="app_action", object_id=action_id),
-            permission="allowed",
+            resource=ObjectReference(object_type=resource_type, object_id=resource_id),
+            permission=permission,
             subject=subject,
         )
-        for action_id in action_ids
+        for resource_id in resource_ids
     ]
 
     response = await client.CheckBulkPermissions(
@@ -242,3 +279,18 @@ async def check_bulk_action_permissions(
             pair.item.permissionship == CheckPermissionResponse.PERMISSIONSHIP_HAS_PERMISSION
         )
     return decisions
+
+
+async def check_bulk_action_permissions(
+    client: AsyncClient | None,
+    action_ids: list[str],
+    user_id: str,
+) -> dict[str, bool] | None:
+    """Evaluate app_action#allowed for a user across multiple actions via SpiceDB."""
+    return await check_bulk_resource_permissions(
+        client=client,
+        resource_type="app_action",
+        resource_ids=action_ids,
+        permission="allowed",
+        user_id=user_id,
+    )

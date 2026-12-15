@@ -1,8 +1,10 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.auth import GroupSummary
+from app.schemas.data import DataSubjectType, DataTargetType
 
 
 class PdpUserSummary(BaseModel):
@@ -77,3 +79,82 @@ class PermissionCheckResponse(BaseModel):
     via_public: bool = False
     engine: str
     granted_by_groups: list[GroupSummary] = Field(default_factory=list)
+
+
+class DataGrantSource(BaseModel):
+    target_type: DataTargetType
+    target_id: UUID
+    target_name: str
+    subject_type: DataSubjectType
+    subject_label: str
+
+
+class DataActionDecision(BaseModel):
+    id: UUID
+    name: str
+    allowed: bool
+    sources: list[DataGrantSource] = Field(default_factory=list)
+
+
+class DataTargetSummary(BaseModel):
+    target_type: DataTargetType
+    target_id: UUID
+    source_id: UUID
+    source_name: str
+    resource_id: UUID | None = None
+    resource_name: str | None = None
+    document_id: UUID | None = None
+    document_name: str | None = None
+    path: str
+
+
+class UserDataPermissionsResponse(BaseModel):
+    user: PdpUserSummary
+    target: DataTargetSummary
+    engine: str
+    allowed_actions: list[str]
+    actions: list[DataActionDecision]
+
+
+class DataPermissionCheckRequest(BaseModel):
+    user_id: UUID | None = None
+    user: str | None = Field(default=None, max_length=128)
+    target_type: Literal["source", "resource", "document"]
+    target_id: UUID
+    action: str = Field(min_length=1, max_length=64)
+
+    @field_validator("user")
+    @classmethod
+    def strip_user(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("action")
+    @classmethod
+    def normalize_action(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not cleaned:
+            raise ValueError("Action 名稱不可為空白")
+        return cleaned
+
+    @model_validator(mode="after")
+    def require_user_identifier(self) -> "DataPermissionCheckRequest":
+        if self.user_id is None and self.user is None:
+            raise ValueError("必須提供 user_id 或 user")
+        return self
+
+
+class DataPermissionCheckResponse(BaseModel):
+    user_id: UUID | None = None
+    user: str
+    is_external: bool = False
+    target_type: DataTargetType
+    target_id: UUID
+    path: str
+    action: str
+    action_exists: bool
+    allowed: bool
+    engine: str
+    sources: list[DataGrantSource] = Field(default_factory=list)

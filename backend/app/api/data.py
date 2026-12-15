@@ -1,0 +1,791 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import delete, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.api.deps import get_current_user
+from app.db.session import get_db
+from app.models.data import DataDocument, DataGrant, DataResource, DataSource, DataSourceAction
+from app.models.group import Group
+from app.models.user import User
+from app.schemas.data import (
+    DEFAULT_SOURCE_ACTIONS,
+    DataDocumentCreateRequest,
+    DataDocumentResponse,
+    DataGrantCreateRequest,
+    DataGrantResponse,
+    DataNodeGrantsResponse,
+    DataResourceCreateRequest,
+    DataResourceResponse,
+    DataSourceActionCreateRequest,
+    DataSourceActionResponse,
+    DataSourceCreateRequest,
+    DataSourceResponse,
+    DataTargetType,
+)
+from app.spicedb.client import (
+    data_permission_slot_id,
+    delete_relationship,
+    delete_resource_relationships,
+    delete_subject_relationships,
+    touch_relationship,
+    touch_relationships_batch,
+)
+
+router = APIRouter(prefix="/data", tags=["data"])
+
+
+def _to_action_response(action: DataSourceAction) -> DataSourceActionResponse:
+    return DataSourceActionResponse(
+        id=action.id,
+        source_id=action.source_id,
+        name=action.name,
+        created_at=action.created_at,
+    )
+
+
+def _to_document_response(doc: DataDocument) -> DataDocumentResponse:
+    return DataDocumentResponse(
+        id=doc.id,
+        resource_id=doc.resource_id,
+        name=doc.name,
+        created_at=doc.created_at,
+    )
+
+
+def _to_resource_response(
+    resource: DataResource,
+    include_documents: bool = True,
+) -> DataResourceResponse:
+    documents = (
+        [_to_document_response(doc) for doc in resource.documents] if include_documents else []
+    )
+    return DataResourceResponse(
+        id=resource.id,
+        source_id=resource.source_id,
+        name=resource.name,
+        created_at=resource.created_at,
+        documents=documents,
+    )
+
+
+def _to_source_response(source: DataSource) -> DataSourceResponse:
+    return DataSourceResponse(
+        id=source.id,
+        name=source.name,
+        created_at=source.created_at,
+        actions=[_to_action_response(action) for action in source.actions],
+        resources=[_to_resource_response(res) for res in source.resources],
+    )
+
+
+def _grant_spicedb_subject(subject_type: str, subject_id: str) -> tuple[str, str, str]:
+    if subject_type == "public":
+        return "user", "*", ""
+    if subject_type == "group":
+        return "group", subject_id, "member"
+    return "user", subject_id, ""
+
+
+async def _cleanup_slots(spicedb: object, slot_ids: list[str]) -> None:
+    for slot_id in slot_ids:
+        await delete_resource_relationships(
+            spicedb,  # type: ignore[arg-type]
+            resource_type="data_permission",
+            resource_id=slot_id,
+        )
+        await delete_subject_relationships(
+            spicedb,  # type: ignore[arg-type]
+            subject_type="data_permission",
+            subject_id=slot_id,
+        )
+
+
+async def _resolve_target_lineage(
+    target_type: DataTargetType,
+    target_id: UUID,
+    db: AsyncSession,
+) -> tuple[DataSource, DataResource | None, DataDocument | None]:
+    if target_type == "source":
+        source = await db.scalar(
+            select(DataSource)
+            .options(selectinload(DataSource.actions))
+            .where(DataSource.id == target_id)
+        )
+        if source is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+        return source, None, None
+
+    if target_type == "resource":
+        resource = await db.scalar(
+            select(DataResource)
+            .options(selectinload(DataResource.source).selectinload(DataSource.actions))
+            .where(DataResource.id == target_id)
+        )
+        if resource is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
+        return resource.source, resource, None
+
+    doc = await db.scalar(
+        select(DataDocument)
+        .options(
+            selectinload(DataDocument.resource)
+            .selectinload(DataResource.source)
+            .selectinload(DataSource.actions)
+        )
+        .where(DataDocument.id == target_id)
+    )
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Document")
+    return doc.resource.source, doc.resource, doc
+
+
+async def _serialize_grants(
+    grants: list[DataGrant],
+    target_names: dict[tuple[str, UUID], str],
+    db: AsyncSession,
+) -> list[DataGrantResponse]:
+    user_uuids: set[UUID] = set()
+    group_uuids: set[UUID] = set()
+    for grant in grants:
+        if grant.subject_type == "user":
+            try:
+                user_uuids.add(UUID(grant.subject_id))
+            except ValueError:
+                pass
+        elif grant.subject_type == "group":
+            try:
+                group_uuids.add(UUID(grant.subject_id))
+            except ValueError:
+                pass
+
+    user_map: dict[str, str] = {}
+    if user_uuids:
+        users = (await db.scalars(select(User).where(User.id.in_(user_uuids)))).all()
+        user_map = {str(u.id): u.username for u in users}
+
+    group_map: dict[str, str] = {}
+    if group_uuids:
+        groups = (await db.scalars(select(Group).where(Group.id.in_(group_uuids)))).all()
+        group_map = {str(g.id): g.name for g in groups}
+
+    responses: list[DataGrantResponse] = []
+    for grant in grants:
+        if grant.subject_type == "public":
+            label = "所有人可用 (user:*)"
+        elif grant.subject_type == "group":
+            label = group_map.get(grant.subject_id, grant.subject_id)
+        else:
+            label = user_map.get(grant.subject_id, grant.subject_id)
+
+        responses.append(
+            DataGrantResponse(
+                id=grant.id,
+                source_id=grant.source_id,
+                target_type=grant.target_type,  # type: ignore[arg-type]
+                target_id=grant.target_id,
+                target_name=target_names.get((grant.target_type, grant.target_id), ""),
+                action_id=grant.action_id,
+                action_name=grant.action.name,
+                subject_type=grant.subject_type,  # type: ignore[arg-type]
+                subject_id=grant.subject_id,
+                subject_label=label,
+                created_at=grant.created_at,
+            )
+        )
+    return responses
+
+
+@router.get("/sources", response_model=list[DataSourceResponse])
+async def list_data_sources(
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[DataSourceResponse]:
+    result = await db.scalars(
+        select(DataSource)
+        .options(
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
+        .order_by(DataSource.name.asc())
+    )
+    return [_to_source_response(source) for source in result.all()]
+
+
+@router.post("/sources", response_model=DataSourceResponse, status_code=status.HTTP_201_CREATED)
+async def create_data_source(
+    payload: DataSourceCreateRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataSourceResponse:
+    existing = await db.scalar(select(DataSource).where(DataSource.name == payload.name))
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Source「{payload.name}」已存在",
+        )
+
+    source = DataSource(name=payload.name)
+    db.add(source)
+    await db.flush()
+
+    initial_actions = (
+        payload.actions if payload.actions is not None else list(DEFAULT_SOURCE_ACTIONS)
+    )
+    for action_name in initial_actions:
+        db.add(DataSourceAction(source_id=source.id, name=action_name))
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Source「{payload.name}」已存在",
+        ) from exc
+
+    refreshed = await db.scalar(
+        select(DataSource)
+        .options(
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
+        .where(DataSource.id == source.id)
+    )
+    assert refreshed is not None
+    return _to_source_response(refreshed)
+
+
+@router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_data_source(
+    source_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    source = await db.scalar(
+        select(DataSource)
+        .options(
+            selectinload(DataSource.actions),
+            selectinload(DataSource.resources).selectinload(DataResource.documents),
+        )
+        .where(DataSource.id == source_id)
+    )
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+
+    action_ids = [str(a.id) for a in source.actions]
+    slot_ids: list[str] = []
+    for aid in action_ids:
+        slot_ids.append(data_permission_slot_id("source", str(source.id), aid))
+        for res in source.resources:
+            slot_ids.append(data_permission_slot_id("resource", str(res.id), aid))
+            for doc in res.documents:
+                slot_ids.append(data_permission_slot_id("document", str(doc.id), aid))
+
+    await db.delete(source)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await _cleanup_slots(spicedb, slot_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/sources/{source_id}/actions",
+    response_model=DataSourceActionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_data_source_action(
+    source_id: UUID,
+    payload: DataSourceActionCreateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataSourceActionResponse:
+    source = await db.scalar(
+        select(DataSource)
+        .options(selectinload(DataSource.resources).selectinload(DataResource.documents))
+        .where(DataSource.id == source_id)
+    )
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+
+    existing = await db.scalar(
+        select(DataSourceAction).where(
+            DataSourceAction.source_id == source_id,
+            DataSourceAction.name == payload.name,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Source「{source.name}」已有 Action「{payload.name}」",
+        )
+
+    action = DataSourceAction(source_id=source_id, name=payload.name)
+    db.add(action)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Source「{source.name}」已有 Action「{payload.name}」",
+        ) from exc
+
+    await db.refresh(action)
+
+    # Wire inheritance edges across all existing resources & documents under this source
+    aid = str(action.id)
+    source_slot = data_permission_slot_id("source", str(source.id), aid)
+    parent_tuples: list[tuple[str, str, str, str, str, str]] = []
+    for res in source.resources:
+        res_slot = data_permission_slot_id("resource", str(res.id), aid)
+        parent_tuples.append(
+            ("data_permission", res_slot, "parent", "data_permission", source_slot, "")
+        )
+        for doc in res.documents:
+            doc_slot = data_permission_slot_id("document", str(doc.id), aid)
+            parent_tuples.append(
+                ("data_permission", doc_slot, "parent", "data_permission", res_slot, "")
+            )
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await touch_relationships_batch(spicedb, parent_tuples)
+
+    return _to_action_response(action)
+
+
+@router.delete("/sources/{source_id}/actions/{action_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_data_source_action(
+    source_id: UUID,
+    action_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    source = await db.scalar(
+        select(DataSource)
+        .options(selectinload(DataSource.resources).selectinload(DataResource.documents))
+        .where(DataSource.id == source_id)
+    )
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+
+    action = await db.scalar(
+        select(DataSourceAction).where(
+            DataSourceAction.id == action_id,
+            DataSourceAction.source_id == source_id,
+        )
+    )
+    if action is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+
+    aid = str(action_id)
+    slot_ids = [data_permission_slot_id("source", str(source.id), aid)]
+    for res in source.resources:
+        slot_ids.append(data_permission_slot_id("resource", str(res.id), aid))
+        for doc in res.documents:
+            slot_ids.append(data_permission_slot_id("document", str(doc.id), aid))
+
+    await db.delete(action)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await _cleanup_slots(spicedb, slot_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/sources/{source_id}/resources",
+    response_model=DataResourceResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_data_resource(
+    source_id: UUID,
+    payload: DataResourceCreateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataResourceResponse:
+    source = await db.scalar(
+        select(DataSource)
+        .options(selectinload(DataSource.actions))
+        .where(DataSource.id == source_id)
+    )
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Source")
+
+    existing = await db.scalar(
+        select(DataResource).where(
+            DataResource.source_id == source_id,
+            DataResource.name == payload.name,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Source「{source.name}」底下已有 Resource「{payload.name}」",
+        )
+
+    resource = DataResource(source_id=source_id, name=payload.name)
+    db.add(resource)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Source「{source.name}」底下已有 Resource「{payload.name}」",
+        ) from exc
+
+    await db.refresh(resource)
+
+    parent_tuples = [
+        (
+            "data_permission",
+            data_permission_slot_id("resource", str(resource.id), str(action.id)),
+            "parent",
+            "data_permission",
+            data_permission_slot_id("source", str(source.id), str(action.id)),
+            "",
+        )
+        for action in source.actions
+    ]
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await touch_relationships_batch(spicedb, parent_tuples)
+
+    return _to_resource_response(resource, include_documents=False)
+
+
+@router.delete("/resources/{resource_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_data_resource(
+    resource_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    resource = await db.scalar(
+        select(DataResource)
+        .options(
+            selectinload(DataResource.documents),
+            selectinload(DataResource.source).selectinload(DataSource.actions),
+        )
+        .where(DataResource.id == resource_id)
+    )
+    if resource is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
+
+    doc_ids = [doc.id for doc in resource.documents]
+    action_ids = [str(action.id) for action in resource.source.actions]
+
+    slot_ids: list[str] = []
+    for aid in action_ids:
+        slot_ids.append(data_permission_slot_id("resource", str(resource.id), aid))
+        for doc_id in doc_ids:
+            slot_ids.append(data_permission_slot_id("document", str(doc_id), aid))
+
+    grant_conditions = [
+        (DataGrant.target_type == "resource") & (DataGrant.target_id == resource.id),
+    ]
+    if doc_ids:
+        grant_conditions.append(
+            (DataGrant.target_type == "document") & (DataGrant.target_id.in_(doc_ids))
+        )
+    await db.execute(delete(DataGrant).where(or_(*grant_conditions)))
+    await db.delete(resource)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await _cleanup_slots(spicedb, slot_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/resources/{resource_id}/documents",
+    response_model=DataDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_data_document(
+    resource_id: UUID,
+    payload: DataDocumentCreateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataDocumentResponse:
+    resource = await db.scalar(
+        select(DataResource)
+        .options(selectinload(DataResource.source).selectinload(DataSource.actions))
+        .where(DataResource.id == resource_id)
+    )
+    if resource is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Resource")
+
+    existing = await db.scalar(
+        select(DataDocument).where(
+            DataDocument.resource_id == resource_id,
+            DataDocument.name == payload.name,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Resource「{resource.name}」底下已有 Document「{payload.name}」",
+        )
+
+    doc = DataDocument(resource_id=resource_id, name=payload.name)
+    db.add(doc)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Resource「{resource.name}」底下已有 Document「{payload.name}」",
+        ) from exc
+
+    await db.refresh(doc)
+
+    parent_tuples = [
+        (
+            "data_permission",
+            data_permission_slot_id("document", str(doc.id), str(action.id)),
+            "parent",
+            "data_permission",
+            data_permission_slot_id("resource", str(resource.id), str(action.id)),
+            "",
+        )
+        for action in resource.source.actions
+    ]
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await touch_relationships_batch(spicedb, parent_tuples)
+
+    return _to_document_response(doc)
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_data_document(
+    document_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    doc = await db.scalar(
+        select(DataDocument)
+        .options(
+            selectinload(DataDocument.resource)
+            .selectinload(DataResource.source)
+            .selectinload(DataSource.actions)
+        )
+        .where(DataDocument.id == document_id)
+    )
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Document")
+
+    action_ids = [str(action.id) for action in doc.resource.source.actions]
+    slot_ids = [data_permission_slot_id("document", str(doc.id), aid) for aid in action_ids]
+
+    await db.execute(
+        delete(DataGrant).where(
+            DataGrant.target_type == "document",
+            DataGrant.target_id == doc.id,
+        )
+    )
+    await db.delete(doc)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await _cleanup_slots(spicedb, slot_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/grants", response_model=DataNodeGrantsResponse)
+async def list_data_grants(
+    target_type: Annotated[DataTargetType, Query()],
+    target_id: Annotated[UUID, Query()],
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataNodeGrantsResponse:
+    source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
+
+    target_names: dict[tuple[str, UUID], str] = {("source", source.id): source.name}
+    lineage_conditions = [(DataGrant.target_type == "source") & (DataGrant.target_id == source.id)]
+    if resource is not None:
+        target_names[("resource", resource.id)] = resource.name
+        lineage_conditions.append(
+            (DataGrant.target_type == "resource") & (DataGrant.target_id == resource.id)
+        )
+    if doc is not None:
+        target_names[("document", doc.id)] = doc.name
+        lineage_conditions.append(
+            (DataGrant.target_type == "document") & (DataGrant.target_id == doc.id)
+        )
+
+    all_grants = (
+        await db.scalars(
+            select(DataGrant)
+            .options(selectinload(DataGrant.action))
+            .where(or_(*lineage_conditions))
+            .order_by(DataGrant.created_at.asc())
+        )
+    ).all()
+
+    serialized = await _serialize_grants(list(all_grants), target_names, db)
+    direct = [g for g in serialized if g.target_type == target_type and g.target_id == target_id]
+    inherited = [
+        g for g in serialized if not (g.target_type == target_type and g.target_id == target_id)
+    ]
+
+    return DataNodeGrantsResponse(
+        source_id=source.id,
+        target_type=target_type,
+        target_id=target_id,
+        direct_grants=direct,
+        inherited_grants=inherited,
+    )
+
+
+@router.post("/grants", response_model=DataGrantResponse, status_code=status.HTTP_201_CREATED)
+async def create_data_grant(
+    payload: DataGrantCreateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataGrantResponse:
+    source, resource, doc = await _resolve_target_lineage(
+        payload.target_type,
+        payload.target_id,
+        db,
+    )
+
+    action = next((a for a in source.actions if a.id == payload.action_id), None)
+    if action is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="找不到屬於該 Source 的指定 Action",
+        )
+
+    assert payload.subject_id is not None
+    if payload.subject_type == "user":
+        try:
+            subject_uuid = UUID(payload.subject_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="無效的 User ID 格式",
+            ) from exc
+        user = await db.scalar(select(User).where(User.id == subject_uuid))
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該使用者")
+        normalized_subject_id = str(user.id)
+    elif payload.subject_type == "group":
+        try:
+            subject_uuid = UUID(payload.subject_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="無效的 Group ID 格式",
+            ) from exc
+        group = await db.scalar(select(Group).where(Group.id == subject_uuid))
+        if group is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Group")
+        normalized_subject_id = str(group.id)
+    else:
+        normalized_subject_id = "*"
+
+    existing = await db.scalar(
+        select(DataGrant).where(
+            DataGrant.target_type == payload.target_type,
+            DataGrant.target_id == payload.target_id,
+            DataGrant.action_id == payload.action_id,
+            DataGrant.subject_type == payload.subject_type,
+            DataGrant.subject_id == normalized_subject_id,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="此授權規則已存在")
+
+    grant = DataGrant(
+        source_id=source.id,
+        target_type=payload.target_type,
+        target_id=payload.target_id,
+        action_id=action.id,
+        subject_type=payload.subject_type,
+        subject_id=normalized_subject_id,
+    )
+    db.add(grant)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="此授權規則已存在",
+        ) from exc
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    slot_id = data_permission_slot_id(payload.target_type, str(payload.target_id), str(action.id))
+    subj_type, subj_id, subj_rel = _grant_spicedb_subject(
+        payload.subject_type,
+        normalized_subject_id,
+    )
+    await touch_relationship(
+        spicedb,
+        resource_type="data_permission",
+        resource_id=slot_id,
+        relation="grantee",
+        subject_type=subj_type,
+        subject_id=subj_id,
+        subject_relation=subj_rel,
+    )
+
+    refreshed = await db.scalar(
+        select(DataGrant).options(selectinload(DataGrant.action)).where(DataGrant.id == grant.id)
+    )
+    assert refreshed is not None
+    target_name = (
+        doc.name
+        if doc is not None
+        else (resource.name if resource is not None else source.name)
+    )
+    serialized = await _serialize_grants(
+        [refreshed],
+        {(payload.target_type, payload.target_id): target_name},
+        db,
+    )
+    return serialized[0]
+
+
+@router.delete("/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_data_grant(
+    grant_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    grant = await db.scalar(select(DataGrant).where(DataGrant.id == grant_id))
+    if grant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該授權規則")
+
+    slot_id = data_permission_slot_id(grant.target_type, str(grant.target_id), str(grant.action_id))
+    subj_type, subj_id, subj_rel = _grant_spicedb_subject(grant.subject_type, grant.subject_id)
+
+    await db.delete(grant)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await delete_relationship(
+        spicedb,
+        resource_type="data_permission",
+        resource_id=slot_id,
+        relation="grantee",
+        subject_type=subj_type,
+        subject_id=subj_id,
+        subject_relation=subj_rel,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

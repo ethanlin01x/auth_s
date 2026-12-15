@@ -20,3 +20,12 @@ definition app_action {
 
     permission allowed = grantee
 }
+
+// Generic permission slot for 3-layer data assets (Source -> Resource -> Document).
+// Supports dynamic per-Source actions with positive top-down inheritance via `parent`.
+definition data_permission {
+    relation parent: data_permission
+    relation grantee: user | user:* | group#member
+
+    permission allowed = grantee + parent->allowed
+}

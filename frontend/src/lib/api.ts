@@ -81,6 +81,100 @@ export interface UserAppPermissionsResponse {
   actions: ActionDecision[];
 }
 
+export type DataTargetType = "source" | "resource" | "document";
+export type DataSubjectType = "user" | "group" | "public";
+
+export interface DataSourceActionItem {
+  id: string;
+  source_id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface DataDocumentItem {
+  id: string;
+  resource_id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface DataResourceItem {
+  id: string;
+  source_id: string;
+  name: string;
+  created_at: string;
+  documents: DataDocumentItem[];
+}
+
+export interface DataSourceItem {
+  id: string;
+  name: string;
+  created_at: string;
+  actions: DataSourceActionItem[];
+  resources: DataResourceItem[];
+}
+
+export interface DataGrantItem {
+  id: string;
+  source_id: string;
+  target_type: DataTargetType;
+  target_id: string;
+  target_name: string;
+  action_id: string;
+  action_name: string;
+  subject_type: DataSubjectType;
+  subject_id: string;
+  subject_label: string;
+  created_at: string;
+}
+
+export interface DataNodeGrantsResponse {
+  source_id: string;
+  target_type: DataTargetType;
+  target_id: string;
+  direct_grants: DataGrantItem[];
+  inherited_grants: DataGrantItem[];
+}
+
+export interface DataGrantSource {
+  target_type: DataTargetType;
+  target_id: string;
+  target_name: string;
+  subject_type: DataSubjectType;
+  subject_label: string;
+}
+
+export interface DataActionDecision {
+  id: string;
+  name: string;
+  allowed: boolean;
+  sources: DataGrantSource[];
+}
+
+export interface UserDataPermissionsResponse {
+  user: {
+    id: string | null;
+    username: string;
+    is_external: boolean;
+    spicedb_subject: string;
+    groups: GroupSummary[];
+  };
+  target: {
+    target_type: DataTargetType;
+    target_id: string;
+    source_id: string;
+    source_name: string;
+    resource_id: string | null;
+    resource_name: string | null;
+    document_id: string | null;
+    document_name: string | null;
+    path: string;
+  };
+  engine: string;
+  allowed_actions: string[];
+  actions: DataActionDecision[];
+}
+
 export interface LoginResponse {
   access_token: string;
   token_type: string;
@@ -274,6 +368,145 @@ export function fetchUserAppPermissions(
   const params = new URLSearchParams({ user: userQuery, app_id: appId });
   return requestJson<UserAppPermissionsResponse>(
     `/api/v1/pdp/permissions?${params.toString()}`,
+    { method: "GET" },
+    token,
+  );
+}
+
+export function listDataSources(token: string): Promise<DataSourceItem[]> {
+  return requestJson<DataSourceItem[]>("/api/v1/data/sources", { method: "GET" }, token);
+}
+
+export function createDataSource(token: string, name: string): Promise<DataSourceItem> {
+  return requestJson<DataSourceItem>(
+    "/api/v1/data/sources",
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteDataSource(token: string, sourceId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/data/sources/${sourceId}`, { method: "DELETE" }, token);
+}
+
+export function createDataSourceAction(
+  token: string,
+  sourceId: string,
+  name: string,
+): Promise<DataSourceActionItem> {
+  return requestJson<DataSourceActionItem>(
+    `/api/v1/data/sources/${sourceId}/actions`,
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteDataSourceAction(
+  token: string,
+  sourceId: string,
+  actionId: string,
+): Promise<void> {
+  return requestJson<void>(
+    `/api/v1/data/sources/${sourceId}/actions/${actionId}`,
+    { method: "DELETE" },
+    token,
+  );
+}
+
+export function createDataResource(
+  token: string,
+  sourceId: string,
+  name: string,
+): Promise<DataResourceItem> {
+  return requestJson<DataResourceItem>(
+    `/api/v1/data/sources/${sourceId}/resources`,
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteDataResource(token: string, resourceId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/data/resources/${resourceId}`, { method: "DELETE" }, token);
+}
+
+export function createDataDocument(
+  token: string,
+  resourceId: string,
+  name: string,
+): Promise<DataDocumentItem> {
+  return requestJson<DataDocumentItem>(
+    `/api/v1/data/resources/${resourceId}/documents`,
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteDataDocument(token: string, documentId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/data/documents/${documentId}`, { method: "DELETE" }, token);
+}
+
+export function listDataGrants(
+  token: string,
+  targetType: DataTargetType,
+  targetId: string,
+): Promise<DataNodeGrantsResponse> {
+  const params = new URLSearchParams({ target_type: targetType, target_id: targetId });
+  return requestJson<DataNodeGrantsResponse>(
+    `/api/v1/data/grants?${params.toString()}`,
+    { method: "GET" },
+    token,
+  );
+}
+
+export function createDataGrant(
+  token: string,
+  payload: {
+    target_type: DataTargetType;
+    target_id: string;
+    action_id: string;
+    subject_type: DataSubjectType;
+    subject_id?: string;
+  },
+): Promise<DataGrantItem> {
+  return requestJson<DataGrantItem>(
+    "/api/v1/data/grants",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function deleteDataGrant(token: string, grantId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/data/grants/${grantId}`, { method: "DELETE" }, token);
+}
+
+export function fetchUserDataPermissions(
+  token: string,
+  userQuery: string,
+  targetType: DataTargetType,
+  targetId: string,
+): Promise<UserDataPermissionsResponse> {
+  const params = new URLSearchParams({
+    user: userQuery,
+    target_type: targetType,
+    target_id: targetId,
+  });
+  return requestJson<UserDataPermissionsResponse>(
+    `/api/v1/pdp/data/permissions?${params.toString()}`,
     { method: "GET" },
     token,
   );

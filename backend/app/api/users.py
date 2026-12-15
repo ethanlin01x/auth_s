@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import String, cast, or_, select
+from sqlalchemy import String, cast, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -11,6 +11,7 @@ from app.api.deps import get_current_user
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.models.app import App
+from app.models.data import DataGrant
 from app.models.user import User
 from app.schemas.auth import GroupSummary, UserCreateRequest, UserResponse
 from app.spicedb.client import delete_subject_relationships
@@ -109,6 +110,12 @@ async def delete_user(
             detail=f"該使用者仍為 APP「{owned_app.name}」的 Owner，請先移除相關 APP",
         )
 
+    await db.execute(
+        delete(DataGrant).where(
+            DataGrant.subject_type == "user",
+            DataGrant.subject_id == str(user_id),
+        )
+    )
     await db.delete(user)
     await db.commit()
 

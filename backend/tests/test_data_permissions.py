@@ -1,0 +1,262 @@
+from collections.abc import AsyncGenerator
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import get_settings
+from app.db.base import Base
+from app.db.seed import seed_default_user
+from app.db.session import get_db
+from app.main import app
+
+
+@pytest.fixture
+async def client() -> AsyncGenerator[AsyncClient, None]:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+    async with session_factory() as seed_session:
+        await seed_default_user(seed_session, get_settings())
+
+    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.state.spicedb = None
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as async_client:
+            yield async_client
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+async def test_three_tier_data_hierarchy_dynamic_actions_and_inheritance(
+    client: AsyncClient,
+) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # Users & Group
+    alice = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "alice", "password": "secret123"},
+            headers=headers,
+        )
+    ).json()
+    bob = (
+        await client.post(
+            "/api/v1/users",
+            json={"username": "bob", "password": "secret123"},
+            headers=headers,
+        )
+    ).json()
+    analysts = (
+        await client.post("/api/v1/groups", json={"name": "analysts"}, headers=headers)
+    ).json()
+    await client.post(
+        f"/api/v1/groups/{analysts['id']}/members",
+        json={"user_id": alice["id"]},
+        headers=headers,
+    )
+
+    # 1. Create Source -> automatically gets baseline actions
+    src_res = await client.post(
+        "/api/v1/data/sources",
+        json={"name": "postgres_prod"},
+        headers=headers,
+    )
+    assert src_res.status_code == 201
+    source = src_res.json()
+    assert sorted(a["name"] for a in source["actions"]) == [
+        "delete",
+        "insert",
+        "manage",
+        "select",
+        "update",
+    ]
+    actions_by_name = {a["name"]: a for a in source["actions"]}
+
+    # 2. Create Resource and 2 Documents
+    res_finance = (
+        await client.post(
+            f"/api/v1/data/sources/{source['id']}/resources",
+            json={"name": "finance"},
+            headers=headers,
+        )
+    ).json()
+    doc_orders = (
+        await client.post(
+            f"/api/v1/data/resources/{res_finance['id']}/documents",
+            json={"name": "orders"},
+            headers=headers,
+        )
+    ).json()
+    doc_payroll = (
+        await client.post(
+            f"/api/v1/data/resources/{res_finance['id']}/documents",
+            json={"name": "payroll"},
+            headers=headers,
+        )
+    ).json()
+
+    # 3. Dynamically add a custom action `export` to this Source
+    export_action = (
+        await client.post(
+            f"/api/v1/data/sources/{source['id']}/actions",
+            json={"name": "export"},
+            headers=headers,
+        )
+    ).json()
+    assert export_action["name"] == "export"
+
+    # 4. Grant `select` on Source -> analysts group (inherits down to Resource & Documents)
+    grant_src_select = (
+        await client.post(
+            "/api/v1/data/grants",
+            json={
+                "target_type": "source",
+                "target_id": source["id"],
+                "action_id": actions_by_name["select"]["id"],
+                "subject_type": "group",
+                "subject_id": analysts["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+
+    # 5. Grant `export` on Resource -> public (user:*)
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "resource",
+            "target_id": res_finance["id"],
+            "action_id": export_action["id"],
+            "subject_type": "public",
+        },
+        headers=headers,
+    )
+
+    # 6. Grant `insert` directly on Document `orders` -> bob
+    await client.post(
+        "/api/v1/data/grants",
+        json={
+            "target_type": "document",
+            "target_id": doc_orders["id"],
+            "action_id": actions_by_name["insert"]["id"],
+            "subject_type": "user",
+            "subject_id": bob["id"],
+        },
+        headers=headers,
+    )
+
+    # Inspect direct vs inherited grants on `orders`
+    doc_grants = (
+        await client.get(
+            "/api/v1/data/grants",
+            params={"target_type": "document", "target_id": doc_orders["id"]},
+            headers=headers,
+        )
+    ).json()
+    assert len(doc_grants["direct_grants"]) == 1
+    assert doc_grants["direct_grants"][0]["action_name"] == "insert"
+    assert len(doc_grants["inherited_grants"]) == 2
+
+    # Query PDP for alice on `orders`: select (from Source/group) + export (from Resource/public)
+    alice_orders = (
+        await client.get(
+            "/api/v1/pdp/data/permissions",
+            params={
+                "user": "alice",
+                "target_type": "document",
+                "target_id": doc_orders["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+    assert alice_orders["target"]["path"] == "postgres_prod / finance / orders"
+    assert sorted(alice_orders["allowed_actions"]) == ["export", "select"]
+
+    # Query PDP for bob on `orders`: insert (direct) + export (public); on `payroll`: export only
+    bob_orders = (
+        await client.get(
+            "/api/v1/pdp/data/permissions",
+            params={
+                "user": "bob",
+                "target_type": "document",
+                "target_id": doc_orders["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+    assert sorted(bob_orders["allowed_actions"]) == ["export", "insert"]
+
+    bob_payroll = (
+        await client.get(
+            "/api/v1/pdp/data/permissions",
+            params={
+                "user": "bob",
+                "target_type": "document",
+                "target_id": doc_payroll["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+    assert bob_payroll["allowed_actions"] == ["export"]
+
+    # Query PDP for external user on `orders` -> gets public `export`
+    ext_check = (
+        await client.post(
+            "/api/v1/pdp/data/check",
+            json={
+                "user": "partner@external.io",
+                "target_type": "document",
+                "target_id": doc_orders["id"],
+                "action": "export",
+            },
+            headers=headers,
+        )
+    ).json()
+    assert ext_check["is_external"] is True
+    assert ext_check["allowed"] is True
+
+    # Revoke Source grant -> alice loses `select` on `orders`
+    assert (
+        await client.delete(f"/api/v1/data/grants/{grant_src_select['id']}", headers=headers)
+    ).status_code == 204
+
+    alice_after = (
+        await client.get(
+            "/api/v1/pdp/data/permissions",
+            params={
+                "user": "alice",
+                "target_type": "document",
+                "target_id": doc_orders["id"],
+            },
+            headers=headers,
+        )
+    ).json()
+    assert alice_after["allowed_actions"] == ["export"]
+
+    # Cleanup Source cascades cleanly
+    assert (
+        await client.delete(f"/api/v1/data/sources/{source['id']}", headers=headers)
+    ).status_code == 204
+    assert (await client.get("/api/v1/data/sources", headers=headers)).json() == []
