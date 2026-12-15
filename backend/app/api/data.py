@@ -10,11 +10,17 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.app import App
-from app.models.data import DataDocument, DataGrant, DataResource, DataSource, DataSourceAction
+from app.models.data import (
+    DataDocument,
+    DataGrant,
+    DataResource,
+    DataSource,
+    DataSourceAction,
+    GlobalDataAction,
+)
 from app.models.group import Group
 from app.models.user import User
 from app.schemas.data import (
-    DEFAULT_SOURCE_ACTIONS,
     DataDocumentCreateRequest,
     DataDocumentResponse,
     DataGrantCreateRequest,
@@ -27,6 +33,8 @@ from app.schemas.data import (
     DataSourceCreateRequest,
     DataSourceResponse,
     DataTargetType,
+    GlobalDataActionCreateRequest,
+    GlobalDataActionResponse,
 )
 from app.spicedb.client import (
     data_permission_slot_id,
@@ -40,11 +48,15 @@ from app.spicedb.client import (
 router = APIRouter(prefix="/data", tags=["data"])
 
 
-def _to_action_response(action: DataSourceAction) -> DataSourceActionResponse:
+def _to_action_response(
+    action: DataSourceAction,
+    global_names: set[str] | None = None,
+) -> DataSourceActionResponse:
     return DataSourceActionResponse(
         id=action.id,
         source_id=action.source_id,
         name=action.name,
+        is_global=action.name in global_names if global_names is not None else False,
         created_at=action.created_at,
     )
 
@@ -74,14 +86,22 @@ def _to_resource_response(
     )
 
 
-def _to_source_response(source: DataSource) -> DataSourceResponse:
+def _to_source_response(
+    source: DataSource,
+    global_names: set[str] | None = None,
+) -> DataSourceResponse:
     return DataSourceResponse(
         id=source.id,
         name=source.name,
         created_at=source.created_at,
-        actions=[_to_action_response(action) for action in source.actions],
+        actions=[_to_action_response(action, global_names) for action in source.actions],
         resources=[_to_resource_response(res) for res in source.resources],
     )
+
+
+async def _get_global_action_names(db: AsyncSession) -> set[str]:
+    names = (await db.scalars(select(GlobalDataAction.name))).all()
+    return set(names)
 
 
 def _grant_spicedb_subject(subject_type: str, subject_id: str) -> tuple[str, str, str]:
@@ -216,11 +236,157 @@ async def _serialize_grants(
     return responses
 
 
+@router.get("/global-actions", response_model=list[GlobalDataActionResponse])
+async def list_global_data_actions(
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[GlobalDataActionResponse]:
+    actions = (
+        await db.scalars(select(GlobalDataAction).order_by(GlobalDataAction.name.asc()))
+    ).all()
+    return [
+        GlobalDataActionResponse(
+            id=item.id,
+            name=item.name,
+            created_at=item.created_at,
+        )
+        for item in actions
+    ]
+
+
+@router.post(
+    "/global-actions",
+    response_model=GlobalDataActionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_global_data_action(
+    payload: GlobalDataActionCreateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> GlobalDataActionResponse:
+    existing = await db.scalar(
+        select(GlobalDataAction).where(GlobalDataAction.name == payload.name)
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"系統通用 Action「{payload.name}」已存在",
+        )
+
+    global_action = GlobalDataAction(name=payload.name)
+    db.add(global_action)
+
+    # Propagate to all existing Sources that don't yet have this action
+    sources = list(
+        (
+            await db.scalars(
+                select(DataSource).options(
+                    selectinload(DataSource.actions),
+                    selectinload(DataSource.resources).selectinload(DataResource.documents),
+                )
+            )
+        ).all()
+    )
+
+    added_source_actions: list[tuple[DataSource, DataSourceAction]] = []
+    for src in sources:
+        if any(a.name == payload.name for a in src.actions):
+            continue
+        src_action = DataSourceAction(source_id=src.id, name=payload.name)
+        db.add(src_action)
+        added_source_actions.append((src, src_action))
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"系統通用 Action「{payload.name}」已存在",
+        ) from exc
+
+    await db.refresh(global_action)
+
+    # Wire SpiceDB inheritance edges for all newly added Source actions
+    parent_tuples: list[tuple[str, str, str, str, str, str]] = []
+    for src, src_action in added_source_actions:
+        aid = str(src_action.id)
+        source_slot = data_permission_slot_id("source", str(src.id), aid)
+        for res in src.resources:
+            res_slot = data_permission_slot_id("resource", str(res.id), aid)
+            parent_tuples.append(
+                ("data_permission", res_slot, "parent", "data_permission", source_slot, "")
+            )
+            for doc in res.documents:
+                doc_slot = data_permission_slot_id("document", str(doc.id), aid)
+                parent_tuples.append(
+                    ("data_permission", doc_slot, "parent", "data_permission", res_slot, "")
+                )
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await touch_relationships_batch(spicedb, parent_tuples)
+
+    return GlobalDataActionResponse(
+        id=global_action.id,
+        name=global_action.name,
+        created_at=global_action.created_at,
+        applied_sources_count=len(added_source_actions),
+    )
+
+
+@router.delete("/global-actions/{action_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_global_data_action(
+    action_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    global_action = await db.scalar(
+        select(GlobalDataAction).where(GlobalDataAction.id == action_id)
+    )
+    if global_action is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該系統通用 Action")
+
+    # Collect matching per-Source actions to remove and clean up SpiceDB slots
+    sources = list(
+        (
+            await db.scalars(
+                select(DataSource).options(
+                    selectinload(DataSource.actions),
+                    selectinload(DataSource.resources).selectinload(DataResource.documents),
+                )
+            )
+        ).all()
+    )
+
+    slot_ids: list[str] = []
+    for src in sources:
+        matched_action = next((a for a in src.actions if a.name == global_action.name), None)
+        if matched_action is None:
+            continue
+        aid = str(matched_action.id)
+        slot_ids.append(data_permission_slot_id("source", str(src.id), aid))
+        for res in src.resources:
+            slot_ids.append(data_permission_slot_id("resource", str(res.id), aid))
+            for doc in res.documents:
+                slot_ids.append(data_permission_slot_id("document", str(doc.id), aid))
+        await db.delete(matched_action)
+
+    await db.delete(global_action)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await _cleanup_slots(spicedb, slot_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/sources", response_model=list[DataSourceResponse])
 async def list_data_sources(
     _current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[DataSourceResponse]:
+    global_names = await _get_global_action_names(db)
     result = await db.scalars(
         select(DataSource)
         .options(
@@ -229,7 +395,7 @@ async def list_data_sources(
         )
         .order_by(DataSource.name.asc())
     )
-    return [_to_source_response(source) for source in result.all()]
+    return [_to_source_response(source, global_names) for source in result.all()]
 
 
 @router.post("/sources", response_model=DataSourceResponse, status_code=status.HTTP_201_CREATED)
@@ -249,9 +415,10 @@ async def create_data_source(
     db.add(source)
     await db.flush()
 
-    initial_actions = (
-        payload.actions if payload.actions is not None else list(DEFAULT_SOURCE_ACTIONS)
-    )
+    global_actions = (
+        await db.scalars(select(GlobalDataAction.name).order_by(GlobalDataAction.name.asc()))
+    ).all()
+    initial_actions = payload.actions if payload.actions is not None else list(global_actions)
     for action_name in initial_actions:
         db.add(DataSourceAction(source_id=source.id, name=action_name))
 
@@ -273,7 +440,7 @@ async def create_data_source(
         .where(DataSource.id == source.id)
     )
     assert refreshed is not None
-    return _to_source_response(refreshed)
+    return _to_source_response(refreshed, set(global_actions))
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -374,7 +541,8 @@ async def create_data_source_action(
     spicedb = getattr(request.app.state, "spicedb", None)
     await touch_relationships_batch(spicedb, parent_tuples)
 
-    return _to_action_response(action)
+    global_names = await _get_global_action_names(db)
+    return _to_action_response(action, global_names)
 
 
 @router.delete("/sources/{source_id}/actions/{action_id}", status_code=status.HTTP_204_NO_CONTENT)

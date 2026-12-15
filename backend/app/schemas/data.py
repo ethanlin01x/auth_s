@@ -100,10 +100,27 @@ class DataGrantCreateRequest(BaseModel):
         return self
 
 
+class GlobalDataActionCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return _normalize_action_name(value)
+
+
+class GlobalDataActionResponse(BaseModel):
+    id: UUID
+    name: str
+    created_at: datetime
+    applied_sources_count: int = 0
+
+
 class DataSourceActionResponse(BaseModel):
     id: UUID
     source_id: UUID
     name: str
+    is_global: bool = False
     created_at: datetime
 
 

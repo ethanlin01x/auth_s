@@ -84,10 +84,18 @@ export interface UserAppPermissionsResponse {
 export type DataTargetType = "source" | "resource" | "document";
 export type DataSubjectType = "user" | "group" | "app" | "public";
 
+export interface GlobalDataActionItem {
+  id: string;
+  name: string;
+  created_at: string;
+  applied_sources_count: number;
+}
+
 export interface DataSourceActionItem {
   id: string;
   source_id: string;
   name: string;
+  is_global: boolean;
   created_at: string;
 }
 
@@ -479,6 +487,28 @@ export function fetchUserAppPermissions(
     { method: "GET" },
     token,
   );
+}
+
+export function listGlobalDataActions(token: string): Promise<GlobalDataActionItem[]> {
+  return requestJson<GlobalDataActionItem[]>("/api/v1/data/global-actions", { method: "GET" }, token);
+}
+
+export function createGlobalDataAction(
+  token: string,
+  name: string,
+): Promise<GlobalDataActionItem> {
+  return requestJson<GlobalDataActionItem>(
+    "/api/v1/data/global-actions",
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteGlobalDataAction(token: string, actionId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/data/global-actions/${actionId}`, { method: "DELETE" }, token);
 }
 
 export function listDataSources(token: string): Promise<DataSourceItem[]> {

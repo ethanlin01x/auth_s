@@ -6,14 +6,17 @@ import {
   createDataResource,
   createDataSource,
   createDataSourceAction,
+  createGlobalDataAction,
   deleteDataDocument,
   deleteDataGrant,
   deleteDataResource,
   deleteDataSource,
   deleteDataSourceAction,
+  deleteGlobalDataAction,
   listApps,
   listDataGrants,
   listDataSources,
+  listGlobalDataActions,
   listGroups,
   listUsers,
   type AppItem,
@@ -23,6 +26,7 @@ import {
   type DataSourceItem,
   type DataSubjectType,
   type DataTargetType,
+  type GlobalDataActionItem,
   type GroupItem,
   type User,
 } from "@/lib/api";
@@ -88,6 +92,10 @@ function SubjectBadge({
 }
 
 export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
+  const [globalActions, setGlobalActions] = useState<GlobalDataActionItem[]>([]);
+  const [newGlobalActionName, setNewGlobalActionName] = useState("");
+  const [confirmDeleteGlobalId, setConfirmDeleteGlobalId] = useState<string | null>(null);
+
   const [sources, setSources] = useState<DataSourceItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
@@ -118,12 +126,14 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
     setLoading(true);
     setError(null);
     try {
-      const [sourcesData, usersData, groupsData, appsData] = await Promise.all([
+      const [globalActionsData, sourcesData, usersData, groupsData, appsData] = await Promise.all([
+        listGlobalDataActions(token),
         listDataSources(token),
         listUsers(token),
         listGroups(token),
         listApps(token),
       ]);
+      setGlobalActions(globalActionsData);
       setSources(sourcesData);
       setUsers(usersData);
       setGroups(groupsData);
@@ -243,6 +253,56 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
       setGrantSubjectId("*");
     }
   }, [grantSubjectType, groups, users, apps]);
+
+  const handleAddGlobalAction = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleaned = newGlobalActionName.trim().toLowerCase();
+    if (!cleaned) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusyKey("add-global-action");
+    try {
+      const created = await createGlobalDataAction(token, cleaned);
+      setNewGlobalActionName("");
+      await loadAll();
+      setNotice(
+        `已新增全系統資料 Action「${created.name}」（已自動套用至 ${created.applied_sources_count} 個既有 Source）`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "新增全系統 Action 失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteGlobalAction = async (target: GlobalDataActionItem) => {
+    setError(null);
+    setNotice(null);
+    setBusyKey(`delete-global:${target.id}`);
+    try {
+      await deleteGlobalDataAction(token, target.id);
+      setConfirmDeleteGlobalId(null);
+      await loadAll();
+      if (selected) {
+        await loadGrants(selected);
+      }
+      setNotice(`已移除全系統資料 Action「${target.name}」並同步從所有 Source 移除`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "移除全系統 Action 失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const handleCreateSource = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -513,6 +573,92 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
           {notice}
         </div>
       )}
+
+      {/* System-wide Data Actions manager */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              全系統資料 Actions（所有 Source 預設共用）
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              在此新增的 Action 會自動套用至所有既有與未來新建的 Source，並自動串接 SpiceDB 三層繼承鏈
+            </p>
+          </div>
+          <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs text-indigo-200 ring-1 ring-indigo-500/20">
+            共 {globalActions.length} 項全系統 Action
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {globalActions.length === 0 ? (
+            <span className="text-xs text-slate-500">尚未設定全系統 Action</span>
+          ) : (
+            globalActions.map((act) => {
+              const isConfirming = confirmDeleteGlobalId === act.id;
+              const isDeleting = busyKey === `delete-global:${act.id}`;
+              return isConfirming ? (
+                <span
+                  key={act.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs text-rose-200"
+                >
+                  <span className="font-mono font-semibold">{act.name}</span>
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => void handleDeleteGlobalAction(act)}
+                    className="rounded bg-rose-600 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    {isDeleting ? "移除中..." : "確認全系統移除"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteGlobalId(null)}
+                    className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
+                  >
+                    取消
+                  </button>
+                </span>
+              ) : (
+                <span
+                  key={act.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-sky-200"
+                >
+                  <span>{act.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteGlobalId(act.id)}
+                    title={`從全系統移除 Action ${act.name}`}
+                    className="rounded px-1 text-sky-300 hover:bg-sky-500/30 hover:text-white"
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })
+          )}
+        </div>
+
+        <form
+          onSubmit={(e) => void handleAddGlobalAction(e)}
+          className="mt-3 flex flex-wrap gap-2"
+        >
+          <input
+            type="text"
+            value={newGlobalActionName}
+            onChange={(e) => setNewGlobalActionName(e.target.value)}
+            placeholder="輸入要套用到全系統的 Action（例如 export, download, approve）"
+            className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-500"
+          />
+          <button
+            type="submit"
+            disabled={!newGlobalActionName.trim() || busyKey === "add-global-action"}
+            className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
+          >
+            {busyKey === "add-global-action" ? "套用中..." : "+ 新增全系統 Action"}
+          </button>
+        </form>
+      </section>
 
       <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
         {/* Left column: 3-tier hierarchy tree */}
@@ -812,15 +958,22 @@ export function DataManagement({ token, onUnauthorized }: DataManagementProps) {
                       {selectedContext.source.actions.map((action) => (
                         <span
                           key={action.id}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-amber-200"
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${
+                            action.is_global
+                              ? "border-sky-500/35 bg-sky-500/10 text-sky-200"
+                              : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                          }`}
                         >
                           <span>{action.name}</span>
+                          <span className="rounded bg-slate-950/60 px-1 py-0.5 font-sans text-[10px] font-normal text-slate-300">
+                            {action.is_global ? "全系統" : "自訂"}
+                          </span>
                           <button
                             type="button"
                             disabled={busyKey === `delete-action:${action.id}`}
                             onClick={() => void handleDeleteSourceAction(action.id, action.name)}
-                            title={`移除 Action ${action.name}`}
-                            className="rounded px-1 text-amber-300 hover:bg-amber-500/30 hover:text-white"
+                            title={`僅從此 Source 移除 Action ${action.name}`}
+                            className="rounded px-1 opacity-80 hover:bg-slate-900 hover:text-white"
                           >
                             ×
                           </button>

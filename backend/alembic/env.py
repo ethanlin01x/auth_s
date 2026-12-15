@@ -17,6 +17,7 @@ from app.models import (  # noqa: F401
     DataResource,
     DataSource,
     DataSourceAction,
+    GlobalDataAction,
     Group,
     GroupMember,
     User,

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import get_settings
 from app.db.base import Base
-from app.db.seed import seed_default_user
+from app.db.seed import seed_default_global_data_actions, seed_default_user
 from app.db.session import get_db
 from app.main import app
 
@@ -21,6 +21,7 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
 
     async with session_factory() as seed_session:
         await seed_default_user(seed_session, get_settings())
+        await seed_default_global_data_actions(seed_session)
 
     async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
         async with session_factory() as session:
@@ -739,3 +740,93 @@ async def test_user_and_app_intersection_permissions(client: AsyncClient) -> Non
         headers=headers,
     )
     assert neither.status_code == 422
+
+
+async def test_global_data_actions_propagation_and_removal(client: AsyncClient) -> None:
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": settings.default_admin_username,
+            "password": settings.default_admin_password,
+        },
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # Baseline global actions are seeded
+    initial_global = (await client.get("/api/v1/data/global-actions", headers=headers)).json()
+    assert [a["name"] for a in initial_global] == [
+        "delete",
+        "insert",
+        "manage",
+        "select",
+        "update",
+    ]
+
+    # Create two sources; src_b already has custom `download`
+    src_a = (
+        await client.post("/api/v1/data/sources", json={"name": "global_src_a"}, headers=headers)
+    ).json()
+    res_a = (
+        await client.post(
+            f"/api/v1/data/sources/{src_a['id']}/resources",
+            json={"name": "bucket_a"},
+            headers=headers,
+        )
+    ).json()
+    await client.post(
+        f"/api/v1/data/resources/{res_a['id']}/documents",
+        json={"name": "file_a"},
+        headers=headers,
+    )
+    src_b = (
+        await client.post("/api/v1/data/sources", json={"name": "global_src_b"}, headers=headers)
+    ).json()
+    await client.post(
+        f"/api/v1/data/sources/{src_b['id']}/actions",
+        json={"name": "download"},
+        headers=headers,
+    )
+
+    # Add system-wide action `download` -> propagates to src_a without colliding on src_b
+    created_global = await client.post(
+        "/api/v1/data/global-actions",
+        json={"name": "download"},
+        headers=headers,
+    )
+    assert created_global.status_code == 201
+    global_download = created_global.json()
+    assert global_download["name"] == "download"
+    assert global_download["applied_sources_count"] == 1
+
+    # Duplicate global action returns 409
+    dup = await client.post(
+        "/api/v1/data/global-actions",
+        json={"name": "DOWNLOAD"},
+        headers=headers,
+    )
+    assert dup.status_code == 409
+
+    # New source created afterwards automatically inherits `download`
+    src_c = (
+        await client.post("/api/v1/data/sources", json={"name": "global_src_c"}, headers=headers)
+    ).json()
+    src_c_download = next(a for a in src_c["actions"] if a["name"] == "download")
+    assert src_c_download["is_global"] is True
+
+    # Verify all sources have `download` marked as global
+    all_sources = (await client.get("/api/v1/data/sources", headers=headers)).json()
+    for src in all_sources:
+        matched = [a for a in src["actions"] if a["name"] == "download"]
+        assert len(matched) == 1 and matched[0]["is_global"] is True
+
+    # Delete global action `download` -> removed from global catalog AND all sources
+    del_res = await client.delete(
+        f"/api/v1/data/global-actions/{global_download['id']}",
+        headers=headers,
+    )
+    assert del_res.status_code == 204
+
+    sources_after = (await client.get("/api/v1/data/sources", headers=headers)).json()
+    for src in sources_after:
+        assert all(a["name"] != "download" for a in src["actions"])
