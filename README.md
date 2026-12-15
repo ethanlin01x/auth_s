@@ -28,6 +28,8 @@ Main capabilities:
 - System-wide data Actions shared by every Source, plus per-Source custom Actions
 - Permission testing tools in the console (single checks, accessible-asset inventories)
 - Sign-in with username/password and/or OpenID Connect SSO (accounts created on first SSO sign-in)
+- Integrated APPs (API Keys) receive only allow/deny decisions scoped to their own data; full
+  explanations stay in the console, and every API Key decision call is audit-logged
 
 All authorization decisions are evaluated by **SpiceDB** (relationship-based access control). The
 application database stores the catalog (users, groups, APPs, data hierarchy, grants) and mirrors

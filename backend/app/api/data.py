@@ -557,7 +557,11 @@ async def list_data_sources(
         for grant in grants:
             allowed_nodes.add((grant.target_type, str(grant.target_id)))
 
-    return _filter_sources_for_app(all_sources, allowed_nodes, global_names)
+    # Integrated APPs see the nodes they can access, but not who owns them
+    return [
+        src.model_copy(update={"owner_id": None, "owner_username": None})
+        for src in _filter_sources_for_app(all_sources, allowed_nodes, global_names)
+    ]
 
 
 @router.post("/sources", response_model=DataSourceResponse, status_code=status.HTTP_201_CREATED)
@@ -1081,6 +1085,7 @@ async def list_data_grants(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DataNodeGrantsResponse:
     source, resource, doc = await _resolve_target_lineage(target_type, target_id, db)
+    # Grant lists reveal who else has access, so APPs need `manage` on the node to read them
     await _ensure_principal_data_access(
         principal=principal,
         source=source,
@@ -1088,7 +1093,7 @@ async def list_data_grants(
         target_id=target_id,
         request=request,
         db=db,
-        required_actions=None,
+        required_actions=MANAGE_DATA_ACTIONS,
         resource=resource,
         doc=doc,
     )

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -18,6 +19,19 @@ from app.db.session import async_session_factory, engine
 from app.spicedb.client import create_spicedb_client
 
 settings = get_settings()
+
+
+def _configure_app_logging() -> None:
+    """Emit INFO logs from this application's own loggers (app.*), including app.audit."""
+    app_logger = logging.getLogger("app")
+    if not app_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        app_logger.addHandler(handler)
+    app_logger.setLevel(logging.INFO)
+
+
+_configure_app_logging()
 
 
 @asynccontextmanager

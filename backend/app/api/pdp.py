@@ -1,3 +1,5 @@
+import logging
+from collections.abc import Awaitable
 from typing import Annotated
 from uuid import UUID
 
@@ -26,10 +28,16 @@ from app.schemas.pdp import (
     DataPermissionCheckResponse,
     DataTargetSummary,
     EvaluationMode,
+    PdpAllowedActionsResponse,
     PdpAppSummary,
+    PdpDecisionResponse,
     PdpUserSummary,
     PermissionCheckRequest,
     PermissionCheckResponse,
+    ScopedDataDocument,
+    ScopedDataInventoryResponse,
+    ScopedDataResource,
+    ScopedDataSource,
     UserAppPermissionsResponse,
     UserDataDocumentPermissions,
     UserDataInventoryResponse,
@@ -47,6 +55,8 @@ from app.spicedb.client import (
 )
 
 router = APIRouter(prefix="/pdp", tags=["pdp"])
+
+audit_logger = logging.getLogger("app.audit")
 
 
 async def _load_external_user_groups(identifier: str, db: AsyncSession) -> list[Group]:
@@ -119,13 +129,16 @@ async def _resolve_principal_app(
 ) -> App | None:
     has_app_param = app_id is not None or bool((app_identifier or "").strip())
     if principal.app is not None:
-        if has_app_param:
-            requested = await _resolve_app(app_id=app_id, app_identifier=app_identifier, db=db)
-            if requested.id != principal.app.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="An API Key can only query permissions of its own APP",
-                )
+        # Compare without a lookup so API Keys cannot probe which other APPs exist
+        identifier = (app_identifier or "").strip()
+        own_identifiers = {str(principal.app.id), principal.app.name}
+        if (app_id is not None and app_id != principal.app.id) or (
+            identifier and identifier not in own_identifiers
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="An API Key can only query permissions of its own APP",
+            )
         return principal.app
 
     if not has_app_param:
@@ -235,8 +248,7 @@ async def _evaluate_user_app_permissions(
     )
 
 
-@router.get("/permissions", response_model=UserAppPermissionsResponse)
-async def get_user_app_permissions(
+async def _get_user_app_permissions(
     request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -254,8 +266,7 @@ async def get_user_app_permissions(
     )
 
 
-@router.post("/check", response_model=PermissionCheckResponse)
-async def check_permission(
+async def _check_permission(
     payload: PermissionCheckRequest,
     request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
@@ -502,8 +513,7 @@ async def _evaluate_user_data_permissions(
     )
 
 
-@router.get("/data/permissions", response_model=UserDataPermissionsResponse)
-async def get_user_data_permissions(
+async def _get_user_data_permissions(
     target_type: Annotated[DataTargetType, Query()],
     target_id: Annotated[UUID, Query()],
     request: Request,
@@ -527,8 +537,7 @@ async def get_user_data_permissions(
     )
 
 
-@router.post("/data/check", response_model=DataPermissionCheckResponse)
-async def check_data_permission(
+async def _check_data_permission(
     payload: DataPermissionCheckRequest,
     request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
@@ -635,8 +644,7 @@ def _matching_grant_sources(
     return matched
 
 
-@router.get("/data/user-permissions", response_model=UserDataInventoryResponse)
-async def get_user_data_inventory(
+async def _get_user_data_inventory(
     request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -1006,8 +1014,7 @@ def _matching_app_grant_sources(
     ]
 
 
-@router.get("/data/app-permissions", response_model=AppDataInventoryResponse)
-async def get_app_data_inventory(
+async def _get_app_data_inventory(
     request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -1237,8 +1244,7 @@ async def get_app_data_inventory(
     )
 
 
-@router.post("/data/app-check", response_model=AppDataPermissionCheckResponse)
-async def check_app_data_permission(
+async def _check_app_data_permission(
     payload: AppDataPermissionCheckRequest,
     request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
@@ -1342,3 +1348,261 @@ async def check_app_data_permission(
         engine=engine,
         sources=sources if allowed else [],
     )
+
+
+# ---------------------------------------------------------------------------
+# Public endpoints. Console users (JWT) get the full explanation used by Permission Testing;
+# APP API Key callers get only the decision, and unknown users or nodes are reported as a
+# plain deny so responses never reveal what exists outside the APP's scope.
+# ---------------------------------------------------------------------------
+
+
+def _audit(principal: AuthPrincipal, endpoint: str, **fields: object) -> None:
+    assert principal.app is not None
+    details = " ".join(f"{key}={value!r}" for key, value in fields.items())
+    audit_logger.info(
+        "pdp api-key call app=%r app_id=%s endpoint=%s %s",
+        principal.app.name,
+        principal.app.id,
+        endpoint,
+        details,
+    )
+
+
+async def _none_if_not_found[T](awaitable: Awaitable[T]) -> T | None:
+    try:
+        return await awaitable
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            return None
+        raise
+
+
+def _scope_inventory(sources: list[UserDataSourcePermissions]) -> ScopedDataInventoryResponse:
+    """Keep only nodes with allowed actions (plus their ancestors), without decision details."""
+    scoped_sources: list[ScopedDataSource] = []
+    for src in sources:
+        scoped_resources: list[ScopedDataResource] = []
+        for res in src.resources:
+            documents = [
+                ScopedDataDocument(
+                    id=doc.id, name=doc.name, path=doc.path, allowed_actions=doc.allowed_actions
+                )
+                for doc in res.documents
+                if doc.allowed_actions
+            ]
+            if res.allowed_actions or documents:
+                scoped_resources.append(
+                    ScopedDataResource(
+                        id=res.id,
+                        name=res.name,
+                        path=res.path,
+                        allowed_actions=res.allowed_actions,
+                        documents=documents,
+                    )
+                )
+        if src.allowed_actions or scoped_resources:
+            scoped_sources.append(
+                ScopedDataSource(
+                    id=src.id,
+                    name=src.name,
+                    path=src.path,
+                    allowed_actions=src.allowed_actions,
+                    resources=scoped_resources,
+                )
+            )
+    return ScopedDataInventoryResponse(sources=scoped_sources)
+
+
+@router.get("/permissions", response_model=UserAppPermissionsResponse | PdpAllowedActionsResponse)
+async def get_user_app_permissions(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    app_id: Annotated[UUID | None, Query()] = None,
+    user_id: Annotated[UUID | None, Query()] = None,
+    user: Annotated[str | None, Query(max_length=128)] = None,
+) -> UserAppPermissionsResponse | PdpAllowedActionsResponse:
+    result = _get_user_app_permissions(
+        request=request, principal=principal, db=db, app_id=app_id, user_id=user_id, user=user
+    )
+    if principal.app is None:
+        return await result
+    evaluation = await _none_if_not_found(result)
+    allowed_actions = evaluation.allowed_actions if evaluation is not None else []
+    _audit(principal, "permissions", user=user or user_id, allowed_actions=allowed_actions)
+    return PdpAllowedActionsResponse(allowed_actions=allowed_actions)
+
+
+@router.post("/check", response_model=PermissionCheckResponse | PdpDecisionResponse)
+async def check_permission(
+    payload: PermissionCheckRequest,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PermissionCheckResponse | PdpDecisionResponse:
+    result = _check_permission(payload=payload, request=request, principal=principal, db=db)
+    if principal.app is None:
+        return await result
+    decision = await _none_if_not_found(result)
+    allowed = decision is not None and decision.allowed
+    _audit(
+        principal,
+        "check",
+        user=payload.user or payload.user_id,
+        action=payload.action,
+        allowed=allowed,
+    )
+    return PdpDecisionResponse(allowed=allowed)
+
+
+@router.get(
+    "/data/permissions", response_model=UserDataPermissionsResponse | PdpAllowedActionsResponse
+)
+async def get_user_data_permissions(
+    target_type: Annotated[DataTargetType, Query()],
+    target_id: Annotated[UUID, Query()],
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user_id: Annotated[UUID | None, Query()] = None,
+    user: Annotated[str | None, Query(max_length=128)] = None,
+    app_id: Annotated[UUID | None, Query()] = None,
+    app: Annotated[str | None, Query(max_length=128)] = None,
+) -> UserDataPermissionsResponse | PdpAllowedActionsResponse:
+    result = _get_user_data_permissions(
+        target_type=target_type,
+        target_id=target_id,
+        request=request,
+        principal=principal,
+        db=db,
+        user_id=user_id,
+        user=user,
+        app_id=app_id,
+        app=app,
+    )
+    if principal.app is None:
+        return await result
+    evaluation = await _none_if_not_found(result)
+    allowed_actions = evaluation.allowed_actions if evaluation is not None else []
+    _audit(
+        principal,
+        "data/permissions",
+        user=user or user_id,
+        target=f"{target_type}:{target_id}",
+        allowed_actions=allowed_actions,
+    )
+    return PdpAllowedActionsResponse(allowed_actions=allowed_actions)
+
+
+@router.post("/data/check", response_model=DataPermissionCheckResponse | PdpDecisionResponse)
+async def check_data_permission(
+    payload: DataPermissionCheckRequest,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DataPermissionCheckResponse | PdpDecisionResponse:
+    result = _check_data_permission(payload=payload, request=request, principal=principal, db=db)
+    if principal.app is None:
+        return await result
+    decision = await _none_if_not_found(result)
+    allowed = decision is not None and decision.allowed
+    _audit(
+        principal,
+        "data/check",
+        user=payload.user or payload.user_id,
+        target=f"{payload.target_type}:{payload.target_id}",
+        action=payload.action,
+        allowed=allowed,
+    )
+    return PdpDecisionResponse(allowed=allowed)
+
+
+@router.get(
+    "/data/user-permissions",
+    response_model=UserDataInventoryResponse | ScopedDataInventoryResponse,
+)
+async def get_user_data_inventory(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user_id: Annotated[UUID | None, Query()] = None,
+    user: Annotated[str | None, Query(max_length=128)] = None,
+    app_id: Annotated[UUID | None, Query()] = None,
+    app: Annotated[str | None, Query(max_length=128)] = None,
+    source_id: Annotated[UUID | None, Query()] = None,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+) -> UserDataInventoryResponse | ScopedDataInventoryResponse:
+    """List data permissions for User, APP only (when user omitted), or User ∩ APP."""
+    result = _get_user_data_inventory(
+        request=request,
+        principal=principal,
+        db=db,
+        user_id=user_id,
+        user=user,
+        app_id=app_id,
+        app=app,
+        source_id=source_id,
+        action=action,
+    )
+    if principal.app is None:
+        return await result
+    inventory = await _none_if_not_found(result)
+    scoped = _scope_inventory(inventory.sources if inventory is not None else [])
+    _audit(principal, "data/user-permissions", user=user or user_id, sources=len(scoped.sources))
+    return scoped
+
+
+@router.get(
+    "/data/app-permissions",
+    response_model=AppDataInventoryResponse | ScopedDataInventoryResponse,
+)
+async def get_app_data_inventory(
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    app_id: Annotated[UUID | None, Query()] = None,
+    app: Annotated[str | None, Query(max_length=128)] = None,
+    source_id: Annotated[UUID | None, Query()] = None,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+) -> AppDataInventoryResponse | ScopedDataInventoryResponse:
+    """List all data permissions an APP has across Source > Resource > Document."""
+    result = _get_app_data_inventory(
+        request=request,
+        principal=principal,
+        db=db,
+        app_id=app_id,
+        app=app,
+        source_id=source_id,
+        action=action,
+    )
+    if principal.app is None:
+        return await result
+    inventory = await _none_if_not_found(result)
+    scoped = _scope_inventory(inventory.sources if inventory is not None else [])
+    _audit(principal, "data/app-permissions", sources=len(scoped.sources))
+    return scoped
+
+
+@router.post("/data/app-check", response_model=AppDataPermissionCheckResponse | PdpDecisionResponse)
+async def check_app_data_permission(
+    payload: AppDataPermissionCheckRequest,
+    request: Request,
+    principal: Annotated[AuthPrincipal, Depends(get_auth_principal)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppDataPermissionCheckResponse | PdpDecisionResponse:
+    result = _check_app_data_permission(
+        payload=payload, request=request, principal=principal, db=db
+    )
+    if principal.app is None:
+        return await result
+    decision = await _none_if_not_found(result)
+    allowed = decision is not None and decision.allowed
+    _audit(
+        principal,
+        "data/app-check",
+        target=f"{payload.target_type}:{payload.target_id}",
+        action=payload.action,
+        allowed=allowed,
+    )
+    return PdpDecisionResponse(allowed=allowed)

@@ -98,7 +98,22 @@ Endpoints that evaluate a user accept **one** of:
 External users get permissions through Groups they were added to as external members, through
 direct data grants, or through `user:*` (everyone).
 
-### 3. Check APP feature permissions
+### 3. What responses contain
+
+Calls made with an API Key receive **only the decision**: `{"allowed": true|false}` for checks,
+or `{"allowed_actions": [...]}` for lists. They never include the user's groups or IDs, which
+grants produced the decision, other APPs or users with access, owners, or nodes outside your
+APP's scope.
+
+- **Unknown users, user IDs, nodes and Actions are a plain deny** (`200` with
+  `{"allowed": false}` or an empty list), not `404`. You cannot tell "does not exist" from "not
+  allowed", by design.
+- To understand *why* a decision came out the way it did, ask an Admin or the APP Owner to use
+  **Permission Testing** in the console, which shows the full explanation.
+- Every API Key call to `/api/v1/pdp/*` is written to the PDP audit log (APP, endpoint, user,
+  target, Action, decision).
+
+### 4. Check APP feature permissions
 
 Use these to gate features in your APP's UI or API.
 
@@ -113,22 +128,11 @@ Content-Type: application/json
 ```
 
 ```json
-{
-  "user_id": "68dbd051-1321-442c-af64-8572113de386",
-  "user": "alice",
-  "is_external": false,
-  "app_id": "a98aac7d-aded-4125-b5c6-30a440dd047d",
-  "action": "submit",
-  "action_exists": true,
-  "allowed": true,
-  "via_public": false,
-  "engine": "spicedb",
-  "granted_by_groups": [{ "id": "…", "name": "data-engineers" }]
-}
+{ "allowed": true }
 ```
 
-- `allowed` is the decision. Treat anything other than `allowed: true` as deny.
-- `action_exists: false` means the APP has no such Action defined (always denied).
+Treat anything other than `allowed: true` as deny. An Action your APP has not defined is always
+denied.
 
 **All Actions for a user** (e.g. to build a menu once per session):
 
@@ -136,20 +140,20 @@ Content-Type: application/json
 GET /api/v1/pdp/permissions?user=alice
 ```
 
-Returns `allowed_actions` (list of names) plus a per-Action breakdown.
+```json
+{ "allowed_actions": ["read", "submit"] }
+```
 
-### 4. Check data permissions
+### 5. Check data permissions
 
-Every data check runs in one of three modes, chosen by what you send:
+Every data check is evaluated in one of two modes, chosen by whether you send a user:
 
-| You send | `mode` | Allowed when |
-| --- | --- | --- |
-| API Key only | `app_only` | the APP has the permission |
-| API Key + user | `intersection` | the user **and** the APP both have it |
-| (console session) user only | `user_only` | the user has it |
+| You send | Allowed when |
+| --- | --- |
+| API Key only | your APP has the permission |
+| API Key + user | the user **and** your APP both have it (User ∩ APP) |
 
-With an API Key you are always in `app_only` or `intersection`. When acting for an end user,
-**always send the user** so the intersection rule applies.
+When acting for an end user, **always send the user** so the intersection rule applies.
 
 **Single check**
 
@@ -167,45 +171,54 @@ Content-Type: application/json
 ```
 
 ```json
+{ "allowed": false }
+```
+
+**Other data endpoints**
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /api/v1/pdp/data/permissions?target_type=&target_id=[&user=]` | `{"allowed_actions": [...]}` on that node |
+| `POST /api/v1/pdp/data/app-check` with `{ "target_type", "target_id", "action" }` | `{"allowed": ...}` for your APP alone |
+| `GET /api/v1/pdp/data/app-permissions[?source_id=][&action=]` | Tree of the nodes your APP can access |
+| `GET /api/v1/pdp/data/user-permissions?user=[&source_id=][&action=]` | Tree of the nodes the user can access through your APP (User ∩ APP) |
+
+The two inventory endpoints return only nodes with at least one allowed Action, plus their
+parents so the tree is complete:
+
+```json
 {
-  "mode": "intersection",
-  "user": "partner@external.io",
-  "is_external": true,
-  "app_name": "IT1",
-  "path": "source1",
-  "action": "insert",
-  "action_exists": true,
-  "allowed": false,
-  "user_allowed": false,
-  "app_allowed": true,
-  "sources": [],
-  "app_sources": [
-    { "target_type": "source", "target_name": "source1", "subject_type": "app", "subject_label": "IT1" }
+  "sources": [
+    {
+      "id": "49e38167-…",
+      "name": "source2",
+      "path": "source2",
+      "allowed_actions": ["insert"],
+      "resources": [
+        {
+          "id": "60d525eb-…",
+          "name": "orders",
+          "path": "source2 / orders",
+          "allowed_actions": ["insert"],
+          "documents": []
+        }
+      ]
+    }
   ]
 }
 ```
 
-`user_allowed` / `app_allowed` tell you which side failed; `sources` / `app_sources` list the
-grants (including inherited ones) that produced each side's decision.
+Node IDs come from these inventories, from `GET /api/v1/data/sources` (below), or from the
+console.
 
-**Other data endpoints**
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /api/v1/pdp/data/permissions?target_type=&target_id=[&user=]` | All Actions on one node, with per-Action decisions |
-| `GET /api/v1/pdp/data/user-permissions?user=[&source_id=][&action=]` | Inventory of everything the user (∩ APP) can access across all Sources |
-| `GET /api/v1/pdp/data/app-permissions[?source_id=][&action=]` | Inventory of everything the APP can access |
-| `POST /api/v1/pdp/data/app-check` | Single check for the APP alone: `{ "target_type", "target_id", "action" }` |
-
-Node IDs come from the console or from `GET /api/v1/data/sources` (below).
-
-### 5. Read and manage data nodes with the API Key
+### 6. Read and manage data nodes with the API Key
 
 The APP can also use the Data API, limited by its own data permissions:
 
 | Request | APP needs one of these Actions on the node (or an ancestor) |
 | --- | --- |
-| `GET /api/v1/data/sources` | any Action (only accessible nodes are returned) |
+| `GET /api/v1/data/sources` | any Action (only accessible nodes are returned; owner fields are `null`) |
+| `GET /api/v1/data/grants?target_type=&target_id=` | `manage` (the list shows who else has access) |
 | `POST /api/v1/data/sources/{id}/resources`, `POST /api/v1/data/resources/{id}/documents` | `insert`, `manage` |
 | `DELETE /api/v1/data/resources/{id}`, `DELETE /api/v1/data/documents/{id}` | `delete`, `manage` |
 | `POST /api/v1/data/sources/{id}/actions`, `POST /api/v1/data/grants` | `manage` |
@@ -215,19 +228,19 @@ The APP can also use the Data API, limited by its own data permissions:
 Creating Sources, managing APPs, Groups and users are console-only (Admin) operations and reject
 API Keys.
 
-### 6. Errors
+### 7. Errors
 
 | Status | Meaning |
 | --- | --- |
 | `401` | Missing, invalid, expired or revoked API Key (`{"detail": "Invalid or revoked API Key"}`) |
-| `403` | The key's APP is not allowed (e.g. querying another APP, or missing the required data Action) |
-| `404` | Unknown APP, user ID, or node |
+| `403` | Your APP is not allowed: you named a different APP (`app` / `app_id`), or a Data API call lacks the required Action |
+| `404` | Data API only: unknown node (decision endpoints answer "deny" instead) |
 | `409` | Conflict (duplicate name, grant already exists) |
 | `422` | Invalid request body or missing required field |
 
 Errors always have a human-readable `detail` field.
 
-### 7. Recommendations
+### 8. Recommendations
 
 - **Fail closed**: if the PDP is unreachable or returns an error, deny.
 - **Check per request** for sensitive operations; for UI menus, fetch
@@ -249,7 +262,7 @@ sequenceDiagram
     A->>P: POST /api/v1/pdp/data/check (X-API-Key, user=alice, action=export)
     P->>P: Resolve APP from key, user, node lineage
     P->>S: CheckBulkPermissions (user and APP on node and ancestors)
-    S-->>P: user_allowed, app_allowed
-    P-->>A: allowed = user_allowed AND app_allowed
+    S-->>P: decisions for user and APP
+    P-->>A: {"allowed": user allowed AND APP allowed}
     A-->>U: 200 OK or 403 Forbidden
 ```

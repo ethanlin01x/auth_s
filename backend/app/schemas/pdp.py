@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.auth import GroupSummary
 from app.schemas.data import DataSubjectType, DataTargetType
@@ -260,3 +260,45 @@ class AppDataPermissionCheckResponse(BaseModel):
     allowed: bool
     engine: str
     sources: list[DataGrantSource] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Minimal responses for APP API Key callers. They carry only the decision so integrated
+# applications cannot learn users' groups, grant provenance, or nodes outside their scope.
+# extra="forbid" keeps them distinguishable from the full console responses in unions.
+# ---------------------------------------------------------------------------
+
+
+class PdpDecisionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allowed: bool
+
+
+class PdpAllowedActionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_actions: list[str] = Field(default_factory=list)
+
+
+class ScopedDataDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    name: str
+    path: str
+    allowed_actions: list[str] = Field(default_factory=list)
+
+
+class ScopedDataResource(ScopedDataDocument):
+    documents: list[ScopedDataDocument] = Field(default_factory=list)
+
+
+class ScopedDataSource(ScopedDataDocument):
+    resources: list[ScopedDataResource] = Field(default_factory=list)
+
+
+class ScopedDataInventoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sources: list[ScopedDataSource] = Field(default_factory=list)

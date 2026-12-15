@@ -149,8 +149,9 @@ class DataResourceResponse(BaseModel):
 class DataSourceResponse(BaseModel):
     id: UUID
     name: str
-    owner_id: UUID
-    owner_username: str
+    # Omitted (null) for APP API Key callers
+    owner_id: UUID | None = None
+    owner_username: str | None = None
     created_at: datetime
     actions: list[DataSourceActionResponse] = Field(default_factory=list)
     resources: list[DataResourceResponse] = Field(default_factory=list)

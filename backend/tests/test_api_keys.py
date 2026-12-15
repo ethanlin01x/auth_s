@@ -164,7 +164,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
         await client.post("/api/v1/data/sources", json={"name": "nope"}, headers=app_a_h)
     ).status_code == 401
 
-    # Grant app_a ONLY 'select' on res1 -> can read src1/res1 & grants, CANNOT insert or delete
+    # Grant app_a ONLY 'select' on res1 -> can read src1/res1, CANNOT read grants, insert or delete
     assert (
         await client.post(
             "/api/v1/data/grants",
@@ -189,7 +189,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
             params={"target_type": "resource", "target_id": res1["id"]},
             headers=app_a_h,
         )
-    ).status_code == 200
+    ).status_code == 403
     assert (
         await client.post(
             f"/api/v1/data/resources/{res1['id']}/documents",
@@ -278,9 +278,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
         headers=app_a_h,
     )
     assert pdp_inter.status_code == 200
-    assert pdp_inter.json()["mode"] == "intersection"
-    assert pdp_inter.json()["app"]["id"] == app_a["id"]
-    assert pdp_inter.json()["allowed_actions"] == ["select"]
+    assert pdp_inter.json() == {"allowed_actions": ["select"]}
 
     # APP-only PDP check without repeating app_id in body
     pdp_check = await client.post(
@@ -289,8 +287,7 @@ async def test_app_api_key_lifecycle_and_data_api_authorization(client: AsyncCli
         headers=app_a_h,
     )
     assert pdp_check.status_code == 200
-    assert pdp_check.json()["mode"] == "app_only"
-    assert pdp_check.json()["allowed"] is True
+    assert pdp_check.json() == {"allowed": True}
 
     # Cannot impersonate app_b via PDP query
     assert (
