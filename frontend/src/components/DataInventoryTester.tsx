@@ -1,11 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DataObjectPermissionTester } from "@/components/DataObjectPermissionTester";
 import {
   ApiError,
   fetchAppDataInventory,
   fetchUserDataInventory,
-  listApps,
-  listDataSources,
   listUsers,
   type AppDataInventoryResponse,
   type AppItem,
@@ -17,14 +14,15 @@ import {
   type UserDataSourcePermissions,
 } from "@/lib/api";
 
-interface DataPermissionTesterProps {
+interface DataInventoryTesterProps {
   token: string;
   currentUser: User;
+  sourceOptions: DataSourceItem[];
+  appOptions: AppItem[];
   onUnauthorized: () => void;
 }
 
 type TesterSubjectMode = "combined" | "user" | "app";
-type TesterViewMode = "list" | "object";
 
 const LEVEL_LABEL: Record<DataTargetType, string> = {
   source: "Source",
@@ -152,17 +150,15 @@ function filterAccessibleSources(
     .filter((s): s is NonNullable<typeof s> => s !== null);
 }
 
-export function DataPermissionTester({
+export function DataInventoryTester({
   token,
   currentUser,
+  sourceOptions,
+  appOptions,
   onUnauthorized,
-}: DataPermissionTesterProps) {
-  const [viewMode, setViewMode] = useState<TesterViewMode>("list");
+}: DataInventoryTesterProps) {
   const [subjectMode, setSubjectMode] = useState<TesterSubjectMode>("combined");
-
-  const [sourceOptions, setSourceOptions] = useState<DataSourceItem[]>([]);
-  const [appOptions, setAppOptions] = useState<AppItem[]>([]);
-  const [selectedAppId, setSelectedAppId] = useState("");
+  const [selectedAppId, setSelectedAppId] = useState(() => appOptions[0]?.id ?? "");
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [selectedAction, setSelectedAction] = useState("");
   const [onlyAccessible, setOnlyAccessible] = useState(true);
@@ -181,27 +177,10 @@ export function DataPermissionTester({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void Promise.all([listDataSources(token), listApps(token)])
-      .then(([sourcesData, appsData]) => {
-        if (!active) {
-          return;
-        }
-        setSourceOptions(sourcesData);
-        setAppOptions(appsData);
-        setSelectedAppId((prev) =>
-          appsData.some((a) => a.id === prev) ? prev : (appsData[0]?.id ?? ""),
-        );
-      })
-      .catch((err) => {
-        if (active && err instanceof ApiError && err.status === 401) {
-          onUnauthorized();
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [token, onUnauthorized]);
+    setSelectedAppId((prev) =>
+      appOptions.some((a) => a.id === prev) ? prev : (appOptions[0]?.id ?? ""),
+    );
+  }, [appOptions]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -370,8 +349,7 @@ export function DataPermissionTester({
   const hasExactMatch = suggestions.some(
     (u) => u.username.toLowerCase() === trimmedInput.toLowerCase() || u.id === trimmedInput,
   );
-  const isIntersection =
-    subjectMode === "combined" && Boolean(userResult?.intersection_mode);
+  const isIntersection = subjectMode === "combined" && Boolean(userResult?.intersection_mode);
 
   const canSubmit =
     subjectMode === "combined"
@@ -382,57 +360,14 @@ export function DataPermissionTester({
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation: List API vs Single Object Permission / Check API */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
-        <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
-          <button
-            type="button"
-            onClick={() => setViewMode("list")}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
-              viewMode === "list"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            權限清單測試（List API）
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("object")}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
-              viewMode === "object"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            單一 Object 權限測試（Permissions / Check API）
-          </button>
-        </div>
-
-        <p className="text-xs text-slate-400">
-          {viewMode === "list"
-            ? "盤點主體可存取的所有資料資產"
-            : "查詢對指定 Object 可執行的所有 Actions 與 Check API 判定"}
-        </p>
-      </div>
-
-      {viewMode === "object" ? (
-        <DataObjectPermissionTester
-          token={token}
-          currentUser={currentUser}
-          sourceOptions={sourceOptions}
-          appOptions={appOptions}
-          onUnauthorized={onUnauthorized}
-        />
-      ) : (
-        <>
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">資料權限綜合測試</h2>
+            <h2 className="text-base font-semibold text-white">資料權限清單測試（List API）</h2>
             <p className="mt-1 text-xs text-slate-400">
-              模擬真實場景：計算 <strong className="text-slate-200">User 透過指定 APP</strong>{" "}
-              時的最終交集權限（<code className="text-slate-300">User ∩ APP</code>），也可單獨檢查 User 或 APP
+              透過 SpiceDB <code className="text-slate-300">LookupResources</code> 一次盤點{" "}
+              <strong className="text-slate-200">User ∩ APP</strong>、單一 User 或單一 APP 可存取的全部{" "}
+              <code className="text-slate-300">Source &gt; Resource &gt; Document</code>
             </p>
           </div>
 
@@ -478,7 +413,7 @@ export function DataPermissionTester({
             {subjectMode !== "app" && (
               <div ref={comboboxRef} className="relative">
                 <label
-                  htmlFor="data-tester-user"
+                  htmlFor="data-inv-user"
                   className="block text-xs font-medium text-slate-300"
                 >
                   {subjectMode === "combined"
@@ -487,7 +422,7 @@ export function DataPermissionTester({
                 </label>
                 <div className="relative mt-1.5">
                   <input
-                    id="data-tester-user"
+                    id="data-inv-user"
                     type="text"
                     autoComplete="off"
                     value={userInput}
@@ -584,13 +519,13 @@ export function DataPermissionTester({
             {subjectMode !== "user" && (
               <div>
                 <label
-                  htmlFor="data-tester-app"
+                  htmlFor="data-inv-app"
                   className="block text-xs font-medium text-slate-300"
                 >
                   {subjectMode === "combined" ? "透過哪個 APP 存取" : "目標 APP"}
                 </label>
                 <select
-                  id="data-tester-app"
+                  id="data-inv-app"
                   value={selectedAppId}
                   onChange={(e) => setSelectedAppId(e.target.value)}
                   disabled={appOptions.length === 0}
@@ -614,20 +549,20 @@ export function DataPermissionTester({
               disabled={querying || !canSubmit}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {querying ? "查詢中..." : "執行測試"}
+              {querying ? "查詢中..." : "執行盤點"}
             </button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label
-                htmlFor="data-tester-source"
+                htmlFor="data-inv-source"
                 className="block text-xs font-medium text-slate-300"
               >
                 篩選 Source
               </label>
               <select
-                id="data-tester-source"
+                id="data-inv-source"
                 value={selectedSourceId}
                 onChange={(e) => {
                   setSelectedSourceId(e.target.value);
@@ -646,13 +581,13 @@ export function DataPermissionTester({
 
             <div>
               <label
-                htmlFor="data-tester-action"
+                htmlFor="data-inv-action"
                 className="block text-xs font-medium text-slate-300"
               >
                 篩選 Action
               </label>
               <select
-                id="data-tester-action"
+                id="data-inv-action"
                 value={selectedAction}
                 onChange={(e) => setSelectedAction(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
@@ -698,7 +633,7 @@ export function DataPermissionTester({
         )}
       </section>
 
-      {isIntersection && appOptions.length === 0 ? (
+      {subjectMode === "combined" && appOptions.length === 0 ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
           請先至「APP 設定」建立至少一個 APP 並綁定資料權限。
         </section>
@@ -827,7 +762,7 @@ export function DataPermissionTester({
                 <p>
                   {isIntersection
                     ? "此使用者與 APP 的交集結果沒有任何允許的資料權限。"
-                    : `此${subjectMode === "user" ? "使用者" : " APP "}在目前篩選條件下沒有任何資料權限。`}
+                    : "在目前篩選條件下沒有任何資料權限。"}
                 </p>
                 {onlyAccessible && (
                   <button
@@ -835,7 +770,7 @@ export function DataPermissionTester({
                     onClick={() => setOnlyAccessible(false)}
                     className="mt-2 text-xs text-indigo-400 underline hover:text-indigo-300"
                   >
-                    顯示全部資料資產以檢視 User 與 APP 各自的權限落差
+                    顯示全部資料資產以檢視詳細結構
                   </button>
                 )}
               </div>
@@ -896,8 +831,6 @@ export function DataPermissionTester({
           </div>
         </section>
       ) : null}
-        </>
-      )}
     </div>
   );
 }
