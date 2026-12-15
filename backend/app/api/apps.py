@@ -9,21 +9,50 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models.app import App
+from app.models.app import App, AppAction, AppActionGroup
+from app.models.group import Group
 from app.models.user import User
-from app.schemas.app import AppCreateRequest, AppResponse
-from app.spicedb.client import delete_resource_relationships, touch_relationship
+from app.schemas.app import (
+    AppActionCreateRequest,
+    AppActionGroupBindRequest,
+    AppActionResponse,
+    AppCreateRequest,
+    AppResponse,
+)
+from app.schemas.auth import GroupSummary
+from app.spicedb.client import (
+    delete_relationship,
+    delete_resource_relationships,
+    touch_relationship,
+)
 
 router = APIRouter(prefix="/apps", tags=["apps"])
 
 
-def _to_response(app_obj: App) -> AppResponse:
+def _to_action_response(action: AppAction, include_groups: bool = True) -> AppActionResponse:
+    groups = (
+        [GroupSummary(id=group.id, name=group.name) for group in action.groups]
+        if include_groups
+        else []
+    )
+    return AppActionResponse(
+        id=action.id,
+        app_id=action.app_id,
+        name=action.name,
+        created_at=action.created_at,
+        groups=groups,
+    )
+
+
+def _to_app_response(app_obj: App, include_actions: bool = True) -> AppResponse:
+    actions = [_to_action_response(action) for action in app_obj.actions] if include_actions else []
     return AppResponse(
         id=app_obj.id,
         name=app_obj.name,
         owner_id=app_obj.owner_id,
         owner_username=app_obj.owner.username,
         created_at=app_obj.created_at,
+        actions=actions,
     )
 
 
@@ -33,9 +62,14 @@ async def list_apps(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[AppResponse]:
     result = await db.scalars(
-        select(App).options(selectinload(App.owner)).order_by(App.created_at.asc())
+        select(App)
+        .options(
+            selectinload(App.owner),
+            selectinload(App.actions).selectinload(AppAction.groups),
+        )
+        .order_by(App.created_at.asc())
     )
-    return [_to_response(app_obj) for app_obj in result.all()]
+    return [_to_app_response(app_obj) for app_obj in result.all()]
 
 
 @router.post("", response_model=AppResponse, status_code=status.HTTP_201_CREATED)
@@ -83,7 +117,7 @@ async def create_app(
         subject_id=str(owner.id),
     )
 
-    return _to_response(app_obj)
+    return _to_app_response(app_obj, include_actions=False)
 
 
 @router.delete("/{app_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -93,16 +127,233 @@ async def delete_app(
     _current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
-    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    app_obj = await db.scalar(
+        select(App).options(selectinload(App.actions)).where(App.id == app_id)
+    )
     if app_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="找不到該 APP",
         )
 
+    action_ids = [str(action.id) for action in app_obj.actions]
+
     await db.delete(app_obj)
     await db.commit()
 
     spicedb = getattr(request.app.state, "spicedb", None)
+    for action_id in action_ids:
+        await delete_resource_relationships(
+            spicedb,
+            resource_type="app_action",
+            resource_id=action_id,
+        )
     await delete_resource_relationships(spicedb, resource_type="app", resource_id=str(app_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{app_id}/actions", response_model=list[AppActionResponse])
+async def list_app_actions(
+    app_id: UUID,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[AppActionResponse]:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+
+    result = await db.scalars(
+        select(AppAction)
+        .options(selectinload(AppAction.groups))
+        .where(AppAction.app_id == app_id)
+        .order_by(AppAction.name.asc())
+    )
+    return [_to_action_response(action) for action in result.all()]
+
+
+@router.post(
+    "/{app_id}/actions",
+    response_model=AppActionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_app_action(
+    app_id: UUID,
+    payload: AppActionCreateRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppActionResponse:
+    app_obj = await db.scalar(select(App).where(App.id == app_id))
+    if app_obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 APP")
+
+    existing = await db.scalar(
+        select(AppAction).where(AppAction.app_id == app_id, AppAction.name == payload.name)
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"APP「{app_obj.name}」已有 Action「{payload.name}」",
+        )
+
+    action = AppAction(app_id=app_id, name=payload.name)
+    db.add(action)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"APP「{app_obj.name}」已有 Action「{payload.name}」",
+        ) from exc
+
+    await db.refresh(action)
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await touch_relationship(
+        spicedb,
+        resource_type="app_action",
+        resource_id=str(action.id),
+        relation="app",
+        subject_type="app",
+        subject_id=str(app_id),
+    )
+
+    return _to_action_response(action, include_groups=False)
+
+
+@router.delete("/{app_id}/actions/{action_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_app_action(
+    app_id: UUID,
+    action_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    action = await db.scalar(
+        select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
+    )
+    if action is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+
+    await db.delete(action)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await delete_resource_relationships(
+        spicedb,
+        resource_type="app_action",
+        resource_id=str(action_id),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{app_id}/actions/{action_id}/groups",
+    response_model=AppActionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def bind_group_to_action(
+    app_id: UUID,
+    action_id: UUID,
+    payload: AppActionGroupBindRequest,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AppActionResponse:
+    action = await db.scalar(
+        select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
+    )
+    if action is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+
+    group = await db.scalar(select(Group).where(Group.id == payload.group_id))
+    if group is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Group")
+
+    existing = await db.scalar(
+        select(AppActionGroup).where(
+            AppActionGroup.action_id == action_id,
+            AppActionGroup.group_id == payload.group_id,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Group「{group.name}」已綁定 Action「{action.name}」",
+        )
+
+    db.add(AppActionGroup(action_id=action_id, group_id=payload.group_id))
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Group「{group.name}」已綁定 Action「{action.name}」",
+        ) from exc
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await touch_relationship(
+        spicedb,
+        resource_type="app_action",
+        resource_id=str(action_id),
+        relation="grantee",
+        subject_type="group",
+        subject_id=str(payload.group_id),
+        subject_relation="member",
+    )
+
+    refreshed = await db.scalar(
+        select(AppAction)
+        .options(selectinload(AppAction.groups))
+        .where(AppAction.id == action_id)
+    )
+    assert refreshed is not None
+    return _to_action_response(refreshed)
+
+
+@router.delete(
+    "/{app_id}/actions/{action_id}/groups/{group_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def unbind_group_from_action(
+    app_id: UUID,
+    action_id: UUID,
+    group_id: UUID,
+    request: Request,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    action = await db.scalar(
+        select(AppAction).where(AppAction.id == action_id, AppAction.app_id == app_id)
+    )
+    if action is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該 Action")
+
+    binding = await db.scalar(
+        select(AppActionGroup).where(
+            AppActionGroup.action_id == action_id,
+            AppActionGroup.group_id == group_id,
+        )
+    )
+    if binding is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="該 Group 未綁定此 Action",
+        )
+
+    await db.delete(binding)
+    await db.commit()
+
+    spicedb = getattr(request.app.state, "spicedb", None)
+    await delete_relationship(
+        spicedb,
+        resource_type="app_action",
+        resource_id=str(action_id),
+        relation="grantee",
+        subject_type="group",
+        subject_id=str(group_id),
+        subject_relation="member",
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

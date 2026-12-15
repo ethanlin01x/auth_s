@@ -13,3 +13,10 @@ definition app {
     permission manage = owner
     permission view = owner
 }
+
+definition app_action {
+    relation app: app
+    relation grantee: user | group#member
+
+    permission allowed = grantee
+}

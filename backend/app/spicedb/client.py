@@ -3,6 +3,10 @@ import logging
 import grpc
 from authzed.api.v1 import (
     AsyncClient,
+    CheckBulkPermissionsRequest,
+    CheckBulkPermissionsRequestItem,
+    CheckPermissionResponse,
+    Consistency,
     DeleteRelationshipsRequest,
     ObjectReference,
     ReadSchemaRequest,
@@ -56,6 +60,7 @@ async def touch_relationship(
     relation: str,
     subject_type: str,
     subject_id: str,
+    subject_relation: str = "",
 ) -> None:
     """Idempotently upsert a SpiceDB relationship tuple (best-effort)."""
     if client is None:
@@ -76,7 +81,8 @@ async def touch_relationship(
                                 object=ObjectReference(
                                     object_type=subject_type,
                                     object_id=subject_id,
-                                )
+                                ),
+                                optional_relation=subject_relation,
                             ),
                         ),
                     )
@@ -102,6 +108,7 @@ async def delete_relationship(
     relation: str,
     subject_type: str,
     subject_id: str,
+    subject_relation: str = "",
 ) -> None:
     """Idempotently delete a single SpiceDB relationship tuple (best-effort)."""
     if client is None:
@@ -122,7 +129,8 @@ async def delete_relationship(
                                 object=ObjectReference(
                                     object_type=subject_type,
                                     object_id=subject_id,
-                                )
+                                ),
+                                optional_relation=subject_relation,
                             ),
                         ),
                     )
@@ -171,6 +179,7 @@ async def delete_subject_relationships(
     client: AsyncClient | None,
     subject_type: str,
     subject_id: str,
+    subject_relation: str = "",
 ) -> None:
     """Best-effort cleanup of SpiceDB relationships referencing a deleted subject."""
     if client is None:
@@ -182,6 +191,7 @@ async def delete_subject_relationships(
                     optional_subject_filter=SubjectFilter(
                         subject_type=subject_type,
                         optional_subject_id=subject_id,
+                        optional_relation=subject_relation,
                     )
                 )
             )
@@ -193,3 +203,42 @@ async def delete_subject_relationships(
             subject_id,
             exc,
         )
+
+
+async def check_bulk_action_permissions(
+    client: AsyncClient | None,
+    action_ids: list[str],
+    user_id: str,
+) -> dict[str, bool] | None:
+    """Evaluate app_action#allowed for a user across multiple actions via SpiceDB."""
+    if client is None:
+        return None
+    if not action_ids:
+        return {}
+
+    subject = SubjectReference(
+        object=ObjectReference(object_type="user", object_id=user_id),
+    )
+    items = [
+        CheckBulkPermissionsRequestItem(
+            resource=ObjectReference(object_type="app_action", object_id=action_id),
+            permission="allowed",
+            subject=subject,
+        )
+        for action_id in action_ids
+    ]
+
+    response = await client.CheckBulkPermissions(
+        CheckBulkPermissionsRequest(
+            consistency=Consistency(fully_consistent=True),
+            items=items,
+        )
+    )
+
+    decisions: dict[str, bool] = {}
+    for pair in response.pairs:
+        res_id = pair.request.resource.object_id
+        decisions[res_id] = (
+            pair.item.permissionship == CheckPermissionResponse.PERMISSIONSHIP_HAS_PERMISSION
+        )
+    return decisions

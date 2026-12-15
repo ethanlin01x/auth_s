@@ -20,6 +20,7 @@ from app.schemas.group import (
 from app.spicedb.client import (
     delete_relationship,
     delete_resource_relationships,
+    delete_subject_relationships,
     touch_relationship,
 )
 
@@ -101,6 +102,12 @@ async def delete_group(
 
     spicedb = getattr(request.app.state, "spicedb", None)
     await delete_resource_relationships(spicedb, resource_type="group", resource_id=str(group_id))
+    await delete_subject_relationships(
+        spicedb,
+        subject_type="group",
+        subject_id=str(group_id),
+        subject_relation="member",
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

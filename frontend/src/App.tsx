@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppManagement } from "@/components/AppManagement";
 import { GroupManagement } from "@/components/GroupManagement";
 import { LoginForm } from "@/components/LoginForm";
+import { PermissionExplorer } from "@/components/PermissionExplorer";
 import { UserManagement } from "@/components/UserManagement";
 import {
   clearStoredToken,
@@ -14,7 +15,7 @@ import {
   type User,
 } from "@/lib/api";
 
-type ActiveTab = "apps" | "groups" | "users";
+type ActiveTab = "apps" | "groups" | "users" | "pdp";
 
 function ServicePill({ label, ok }: { label: string; ok: boolean }) {
   return (
@@ -179,6 +180,17 @@ export default function App() {
           >
             使用者管理
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("pdp")}
+            className={`border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              activeTab === "pdp"
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            權限查詢
+          </button>
         </nav>
       </header>
 
@@ -191,8 +203,14 @@ export default function App() {
           />
         ) : activeTab === "groups" ? (
           <GroupManagement token={token} onUnauthorized={handleLogout} />
-        ) : (
+        ) : activeTab === "users" ? (
           <UserManagement
+            token={token}
+            currentUser={currentUser}
+            onUnauthorized={handleLogout}
+          />
+        ) : (
+          <PermissionExplorer
             token={token}
             currentUser={currentUser}
             onUnauthorized={handleLogout}

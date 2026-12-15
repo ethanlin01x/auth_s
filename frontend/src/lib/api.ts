@@ -35,12 +35,46 @@ export interface GroupItem {
   members: GroupMember[];
 }
 
+export interface AppActionItem {
+  id: string;
+  app_id: string;
+  name: string;
+  created_at: string;
+  groups: GroupSummary[];
+}
+
 export interface AppItem {
   id: string;
   name: string;
   owner_id: string;
   owner_username: string;
   created_at: string;
+  actions: AppActionItem[];
+}
+
+export interface ActionDecision {
+  id: string;
+  name: string;
+  allowed: boolean;
+  granted_by_groups: GroupSummary[];
+}
+
+export interface UserAppPermissionsResponse {
+  user: {
+    id: string;
+    username: string;
+    groups: GroupSummary[];
+  };
+  app: {
+    id: string;
+    name: string;
+    owner_id: string;
+    owner_username: string;
+  };
+  is_owner: boolean;
+  engine: string;
+  allowed_actions: string[];
+  actions: ActionDecision[];
 }
 
 export interface LoginResponse {
@@ -159,6 +193,67 @@ export function createApp(token: string, name: string, ownerId: string): Promise
 
 export function deleteApp(token: string, appId: string): Promise<void> {
   return requestJson<void>(`/api/v1/apps/${appId}`, { method: "DELETE" }, token);
+}
+
+export function createAppAction(
+  token: string,
+  appId: string,
+  name: string,
+): Promise<AppActionItem> {
+  return requestJson<AppActionItem>(
+    `/api/v1/apps/${appId}/actions`,
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteAppAction(token: string, appId: string, actionId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/apps/${appId}/actions/${actionId}`, { method: "DELETE" }, token);
+}
+
+export function bindGroupToAction(
+  token: string,
+  appId: string,
+  actionId: string,
+  groupId: string,
+): Promise<AppActionItem> {
+  return requestJson<AppActionItem>(
+    `/api/v1/apps/${appId}/actions/${actionId}/groups`,
+    {
+      method: "POST",
+      body: JSON.stringify({ group_id: groupId }),
+    },
+    token,
+  );
+}
+
+export function unbindGroupFromAction(
+  token: string,
+  appId: string,
+  actionId: string,
+  groupId: string,
+): Promise<void> {
+  return requestJson<void>(
+    `/api/v1/apps/${appId}/actions/${actionId}/groups/${groupId}`,
+    { method: "DELETE" },
+    token,
+  );
+}
+
+export function fetchUserAppPermissions(
+  token: string,
+  userId: string,
+  appId: string,
+): Promise<UserAppPermissionsResponse> {
+  const params = new URLSearchParams({ user_id: userId, app_id: appId });
+  return requestJson<UserAppPermissionsResponse>(
+    `/api/v1/pdp/permissions?${params.toString()}`,
+    { method: "GET" },
+    token,
+  );
 }
 
 export function listGroups(token: string): Promise<GroupItem[]> {

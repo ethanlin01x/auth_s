@@ -1,7 +1,12 @@
+import re
 from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.auth import GroupSummary
+
+ACTION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
 class AppCreateRequest(BaseModel):
@@ -17,9 +22,36 @@ class AppCreateRequest(BaseModel):
         return cleaned
 
 
+class AppActionCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def validate_action_name(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not cleaned:
+            raise ValueError("Action 名稱不可為空白")
+        if not ACTION_NAME_PATTERN.match(cleaned):
+            raise ValueError("Action 名稱僅能包含英數、底線、連字號、點或冒號")
+        return cleaned
+
+
+class AppActionGroupBindRequest(BaseModel):
+    group_id: UUID
+
+
+class AppActionResponse(BaseModel):
+    id: UUID
+    app_id: UUID
+    name: str
+    created_at: datetime
+    groups: list[GroupSummary] = Field(default_factory=list)
+
+
 class AppResponse(BaseModel):
     id: UUID
     name: str
     owner_id: UUID
     owner_username: str
     created_at: datetime
+    actions: list[AppActionResponse] = Field(default_factory=list)
