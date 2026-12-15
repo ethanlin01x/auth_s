@@ -1,0 +1,117 @@
+const TOKEN_STORAGE_KEY = "pdp_access_token";
+
+export interface ServiceStatus {
+  ok: boolean;
+  detail: string;
+}
+
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  postgres: ServiceStatus;
+  spicedb: ServiceStatus;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  created_at: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function getStoredToken(): string | null {
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string): void {
+  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+}
+
+export function clearStoredToken(): void {
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string | null,
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(path, { ...options, headers });
+
+  if (!response.ok) {
+    let message = `HTTP ${response.status}: ${response.statusText}`;
+    try {
+      const data = (await response.json()) as { detail?: string | Array<{ msg?: string }> };
+      if (typeof data.detail === "string") {
+        message = data.detail;
+      } else if (Array.isArray(data.detail) && data.detail.length > 0 && data.detail[0].msg) {
+        message = data.detail[0].msg;
+      }
+    } catch {
+      // Keep default HTTP error message
+    }
+    throw new ApiError(response.status, message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export function fetchHealth(): Promise<HealthResponse> {
+  return requestJson<HealthResponse>("/api/v1/health");
+}
+
+export function login(username: string, password: string): Promise<LoginResponse> {
+  return requestJson<LoginResponse>("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function fetchCurrentUser(token: string): Promise<User> {
+  return requestJson<User>("/api/v1/auth/me", { method: "GET" }, token);
+}
+
+export function listUsers(token: string): Promise<User[]> {
+  return requestJson<User[]>("/api/v1/users", { method: "GET" }, token);
+}
+
+export function createUser(token: string, username: string, password: string): Promise<User> {
+  return requestJson<User>(
+    "/api/v1/users",
+    {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    },
+    token,
+  );
+}
+
+export function deleteUser(token: string, userId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/users/${userId}`, { method: "DELETE" }, token);
+}
